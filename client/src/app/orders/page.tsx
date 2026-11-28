@@ -39,6 +39,7 @@ interface GroupedOrderDisplay {
     isActive: boolean;
     totalAmount: number;
     multiVendorFee: number;
+    farAwayFee: number;
     createdAt: string;
 }
 
@@ -70,6 +71,7 @@ function groupCustomerOrders(rawOrders: any[]): GroupedOrderDisplay[] {
 
         const totalAmount = groupOrders.reduce((sum, o) => sum + (Number(o.totalAmount) || 0), 0);
         const multiVendorFee = food?.multiVendorFee || primary.multiVendorFee || 0;
+        const farAwayFee = Number(food?.farAwayFee ?? primary.farAwayFee ?? 0) || 0;
 
         result.push({
             id: groupId,
@@ -82,6 +84,7 @@ function groupCustomerOrders(rawOrders: any[]): GroupedOrderDisplay[] {
             isActive,
             totalAmount,
             multiVendorFee,
+            farAwayFee,
             createdAt: primary.createdAt
         });
     }
@@ -97,6 +100,7 @@ function groupCustomerOrders(rawOrders: any[]): GroupedOrderDisplay[] {
             isActive,
             totalAmount: Number(order.totalAmount) || 0,
             multiVendorFee: 0,
+            farAwayFee: Number(order.farAwayFee) || 0,
             createdAt: order.createdAt
         });
     }
@@ -523,10 +527,19 @@ export default function OrdersPage() {
                                         </>
                                     )}
 
-                                    {currentActiveGroup.multiVendorFee > 0 && (
-                                        <p className="text-[10px] font-bold text-slate-400 mt-2">
-                                            Includes ₹{currentActiveGroup.multiVendorFee} one-time multi-vendor fee
-                                        </p>
+                                    {(currentActiveGroup.multiVendorFee > 0 || currentActiveGroup.farAwayFee > 0) && (
+                                        <div className="mt-2 space-y-0.5">
+                                            {currentActiveGroup.multiVendorFee > 0 && (
+                                                <p className="text-[10px] font-bold text-slate-500">
+                                                    Includes ₹{currentActiveGroup.multiVendorFee} one-time multi-vendor fee
+                                                </p>
+                                            )}
+                                            {currentActiveGroup.farAwayFee > 0 && (
+                                                <p className="text-[10px] font-bold text-slate-500">
+                                                    Includes ₹{currentActiveGroup.farAwayFee} far-away delivery charge
+                                                </p>
+                                            )}
+                                        </div>
                                     )}
                                 </div>
                                 <div className="text-right">
@@ -760,7 +773,7 @@ export default function OrdersPage() {
                                                     )}
 
                                                     {group.multiVendorFee > 0 && (
-                                                        <span className="text-[10px] text-slate-400 font-bold block">
+                                                        <span className="text-[10px] text-slate-500 font-bold block">
                                                             Includes ₹{group.multiVendorFee} multi-vendor fee
                                                         </span>
                                                     )}
@@ -776,6 +789,11 @@ export default function OrdersPage() {
                                                         {getItemsSummary(primary.items, primary.orderType)}
                                                     </p>
                                                 </>
+                                            )}
+                                            {group.farAwayFee > 0 && (
+                                                <span className="text-[10px] text-slate-500 font-bold block mt-1.5">
+                                                    Includes ₹{group.farAwayFee} far-away delivery charge
+                                                </span>
                                             )}
                                         </div>
 

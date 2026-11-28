@@ -46,6 +46,7 @@ export interface GroupedOrderDisplay {
   isActive: boolean;
   totalAmount: number;
   multiVendorFee: number;
+  farAwayFee: number;
   createdAt: string;
 }
 
@@ -79,6 +80,7 @@ export function groupCustomerOrders(rawOrders: any[]): GroupedOrderDisplay[] {
 
     const totalAmount = groupOrders.reduce((sum, o) => sum + (Number(o.totalAmount) || 0), 0);
     const multiVendorFee = food?.multiVendorFee || primary.multiVendorFee || 0;
+    const farAwayFee = Number(food?.farAwayFee ?? primary.farAwayFee ?? 0) || 0;
 
     result.push({
       id: groupId,
@@ -91,6 +93,7 @@ export function groupCustomerOrders(rawOrders: any[]): GroupedOrderDisplay[] {
       isActive,
       totalAmount,
       multiVendorFee,
+      farAwayFee,
       createdAt: primary.createdAt,
     });
   }
@@ -108,6 +111,7 @@ export function groupCustomerOrders(rawOrders: any[]): GroupedOrderDisplay[] {
       isActive,
       totalAmount: Number(order.totalAmount) || 0,
       multiVendorFee: 0,
+      farAwayFee: Number(order.farAwayFee) || 0,
       createdAt: order.createdAt,
     });
   }
@@ -516,6 +520,11 @@ export default function OrdersScreen() {
                               Includes ₹{currentActiveGroup.multiVendorFee} one-time multi-vendor fee
                             </Text>
                           )}
+                          {currentActiveGroup.farAwayFee > 0 && (
+                            <Text style={styles.multiVendorFeeNotice}>
+                              Includes ₹{currentActiveGroup.farAwayFee} far-away delivery charge
+                            </Text>
+                          )}
                         </View>
                       ) : (
                         <>
@@ -527,6 +536,11 @@ export default function OrdersScreen() {
                           <Text style={styles.itemsSummary}>
                             {getItemsSummary(primaryActiveOrder.items, primaryActiveOrder.orderType)}
                           </Text>
+                          {currentActiveGroup.farAwayFee > 0 && (
+                            <Text style={styles.multiVendorFeeNotice}>
+                              Includes ₹{currentActiveGroup.farAwayFee} far-away delivery charge
+                            </Text>
+                          )}
                         </>
                       )}
                     </View>
@@ -810,6 +824,11 @@ export default function OrdersScreen() {
                     {getItemsSummary(primary.items, primary.orderType)}
                   </Text>
                 </>
+              )}
+              {group.farAwayFee > 0 && (
+                <Text style={styles.multiVendorFeeNotice}>
+                  Includes ₹{group.farAwayFee} far-away delivery charge
+                </Text>
               )}
 
               {/* Rating Section */}

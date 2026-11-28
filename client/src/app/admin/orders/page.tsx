@@ -221,10 +221,24 @@ function OrderDetailModal({ order, onClose, onCancel, cancelling }: OrderDetailM
 
           {/* Bill Breakdown & Payment Status */}
           <div className="bg-slate-50 rounded-xl p-3.5 sm:p-4 border border-slate-200/70 space-y-2 text-xs">
-            <div className="flex justify-between text-slate-600">
-              <span>Delivery Charge</span>
-              <span>₹{(Number(order.deliveryCharge) || 0).toFixed(2)}</span>
-            </div>
+            {(() => {
+              const farAwayFee = Number(order.farAwayFee) || 0;
+              const standardDeliveryCharge = Math.max(0, (Number(order.deliveryCharge) || 0) - farAwayFee);
+              return (
+                <>
+                  <div className="flex justify-between text-slate-600">
+                    <span>Delivery Charge</span>
+                    <span>₹{standardDeliveryCharge.toFixed(2)}</span>
+                  </div>
+                  {farAwayFee > 0 && (
+                    <div className="flex justify-between text-slate-600">
+                      <span>Far-away delivery charge</span>
+                      <span>₹{farAwayFee.toFixed(2)}</span>
+                    </div>
+                  )}
+                </>
+              );
+            })()}
             {Number(order.discountAmount) > 0 && (
               <div className="flex justify-between text-emerald-600 font-semibold">
                 <span>Coupon Discount {order.couponCode ? `(${order.couponCode})` : ""}</span>

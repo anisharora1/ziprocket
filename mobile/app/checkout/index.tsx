@@ -49,6 +49,10 @@ interface BillDetails {
   minOrderValueFood?: number;
   minOrderValueGrocery?: number;
   deliveryFee: number;
+  standardDeliveryFee?: number;
+  farAwayFee?: number;
+  farAwayBandLabel?: string;
+  farDistanceFeeActive?: boolean;
   freeDeliveryThreshold?: number;
   smallOrderFee?: number;
   platformFee?: number;
@@ -128,6 +132,7 @@ export default function CheckoutScreen() {
   } = usePlatform();
 
   const { socket } = useSocket();
+  const [showFarAwayInfo, setShowFarAwayInfo] = useState(false);
   const { promptPermission } = useNotification();
 
   const [placingOrder, setPlacingOrder] = useState(false);
@@ -511,6 +516,15 @@ export default function CheckoutScreen() {
   // Derived values directly from server bill (no fallback fee/tax/distance)
   const serverDeliveryFee =
     billDetails?.deliveryFee !== undefined ? Number(billDetails.deliveryFee) : null;
+  const farAwayFee = Number(billDetails?.farAwayFee) || 0;
+  const standardDeliveryFee =
+    billDetails?.standardDeliveryFee !== undefined
+      ? Number(billDetails.standardDeliveryFee)
+      : (serverDeliveryFee !== null ? serverDeliveryFee - farAwayFee : null);
+  const isStandardFree = standardDeliveryFee === 0;
+  const farAwayBandLabel = billDetails?.farAwayBandLabel
+    ? String(billDetails.farAwayBandLabel).trim()
+    : '';
   const serverGST = billDetails?.gst !== undefined ? Number(billDetails.gst) : null;
   const serverGrandTotal =
     billDetails?.grandTotal !== undefined ? Number(billDetails.grandTotal) : null;
@@ -522,8 +536,8 @@ export default function CheckoutScreen() {
   const activeFreeDeliveryThreshold = Number(billDetails?.freeDeliveryThreshold) || 0;
   const amountNeededForFreeDelivery = activeFreeDeliveryThreshold - itemTotal;
   const isEligibleForFreeDeliveryNudge =
-    serverDeliveryFee !== null &&
-    serverDeliveryFee > 0 &&
+    standardDeliveryFee !== null &&
+    standardDeliveryFee > 0 &&
     amountNeededForFreeDelivery > 0 &&
     activeFreeDeliveryThreshold > 0;
 
@@ -1167,7 +1181,7 @@ export default function CheckoutScreen() {
         {/* Free Delivery or Safe Delivery Banner */}
         {loadingBill ? (
           <View style={styles.skeletonBanner} />
-        ) : serverDeliveryFee === 0 && !checkoutError ? (
+        ) : isStandardFree && farAwayFee === 0 && !checkoutError ? (
           <View style={styles.emeraldBanner}>
             <View style={styles.emeraldIconBadge}>
               <MaterialIcons name="celebration" size={16} color={Colors.emerald700} />
@@ -1178,6 +1192,19 @@ export default function CheckoutScreen() {
               </Text>
               <Text style={styles.emeraldBannerDesc}>
                 Aapke order par delivery charge bilkul FREE hai.
+              </Text>
+            </View>
+          </View>
+        ) : isStandardFree && farAwayFee > 0 && !checkoutError ? (
+          <View style={styles.emeraldBanner}>
+            <View style={styles.emeraldIconBadge}>
+              <MaterialIcons name="celebration" size={16} color={Colors.emerald700} />
+            </View>
+            <View style={styles.bannerTextCol}>
+              <Text style={styles.emeraldBannerTitle}>Delivery charge FREE hai!</Text>
+              <Text style={styles.emeraldBannerDesc}>
+                Sirf far-away delivery charge ₹{farAwayFee} lagega (aapka address{' '}
+                {serverDistanceKm ?? 0} km door hai).
               </Text>
             </View>
           </View>
@@ -1499,10 +1526,14 @@ export default function CheckoutScreen() {
                   <MaterialIcons name="local-shipping" size={18} color={Colors.emerald600} />
                   <View style={styles.nudgeTextCol}>
                     <Text style={styles.nudgeTitle}>
-                      ₹{amountNeededForFreeDelivery.toFixed(0)} aur add karo, FREE delivery pao! 🚚
+                      {farAwayFee > 0
+                        ? `₹${amountNeededForFreeDelivery.toFixed(0)} aur add karo, delivery charge FREE (far-away charge alag se lagega) 🚚`
+                        : `₹${amountNeededForFreeDelivery.toFixed(0)} aur add karo, FREE delivery pao! 🚚`}
                     </Text>
                     <Text style={styles.nudgeSub}>
-                      Bas ₹{amountNeededForFreeDelivery.toFixed(0)} ka samaan aur jodein
+                      {farAwayFee > 0
+                        ? `Bas ₹${amountNeededForFreeDelivery.toFixed(0)} ka samaan aur jodein (far-away charge alag se lagega)`
+                        : `Bas ₹${amountNeededForFreeDelivery.toFixed(0)} ka samaan aur jodein`}
                     </Text>
                   </View>
                 </View>
@@ -1560,11 +1591,16 @@ export default function CheckoutScreen() {
                   </View>
                 ) : null}
 
-                {serverDeliveryFee !== null ? (
-                  serverDeliveryFee > 0 ? (
+                {standardDeliveryFee !== null ? (
+                  standardDeliveryFee > 0 ? (
                     <View style={styles.billRow}>
                       <Text style={styles.billLabel}>Delivery Charge</Text>
-                      <Text style={styles.billVal}>{`₹${serverDeliveryFee.toFixed(2)}`}</Text>
+                      <Text style={styles.billVal}>{`₹${standardDeliveryFee.toFixed(2)}`}</Text>
+                    </View>
+                  ) : farAwayFee > 0 ? (
+                    <View style={styles.billRow}>
+                      <Text style={styles.billLabel}>Delivery Charge</Text>
+                      <Text style={[styles.billVal, styles.freeGreen]}>FREE</Text>
                     </View>
                   ) : null
                 ) : (
@@ -1573,6 +1609,36 @@ export default function CheckoutScreen() {
                     <Text style={styles.billCalculatingVal}>Calculating...</Text>
                   </View>
                 )}
+
+                {farAwayFee > 0 ? (
+                  <View style={styles.farAwayGroup}>
+                    <View style={styles.billRow}>
+                      <View style={styles.farAwayLabelRow}>
+                        <Text style={[styles.billLabel, styles.farAwayLabelText]}>
+                          {`Far-away delivery charge${farAwayBandLabel ? ` (${farAwayBandLabel})` : ''}`}
+                        </Text>
+                        <Pressable
+                          onPress={() => setShowFarAwayInfo((prev) => !prev)}
+                          accessibilityRole="button"
+                          accessibilityLabel="Why this charge"
+                          accessibilityState={{ expanded: showFarAwayInfo }}
+                          hitSlop={{ top: 14, bottom: 14, left: 14, right: 14 }}
+                          style={styles.farAwayInfoBtn}
+                        >
+                          <MaterialIcons name="info-outline" size={16} color={Colors.slate500} />
+                        </Pressable>
+                      </View>
+                      <Text style={styles.billVal}>{`₹${farAwayFee.toFixed(2)}`}</Text>
+                    </View>
+                    {showFarAwayInfo ? (
+                      <View style={styles.farAwayInfoBox}>
+                        <Text style={styles.farAwayInfoText}>
+                          Aapka address {serverDistanceKm ?? 0} km door hai, isliye yeh charge lagta hai. FREE delivery ke baad bhi yeh lagta hai.
+                        </Text>
+                      </View>
+                    ) : null}
+                  </View>
+                ) : null}
 
                 {billDetails && Number(billDetails.smallOrderFee) > 0 ? (
                   <View style={styles.billRow}>
@@ -2809,6 +2875,39 @@ const styles = StyleSheet.create({
     color: Colors.emerald600,
     fontFamily: FontFamily.extraBold,
     fontWeight: '800',
+  },
+  farAwayGroup: {
+    gap: 6,
+  },
+  farAwayLabelRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 4,
+    flex: 1,
+    paddingRight: 8,
+  },
+  farAwayLabelText: {
+    flexShrink: 1,
+  },
+  farAwayInfoBtn: {
+    padding: 2,
+    borderRadius: BorderRadius.full,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  farAwayInfoBox: {
+    backgroundColor: Colors.slate50,
+    borderWidth: 1,
+    borderColor: Colors.slate200,
+    borderRadius: BorderRadius.md,
+    paddingHorizontal: 10,
+    paddingVertical: 8,
+  },
+  farAwayInfoText: {
+    fontFamily: FontFamily.medium,
+    fontSize: 12,
+    lineHeight: 17,
+    color: Colors.slate700,
   },
   discountRow: {
     backgroundColor: 'rgba(5, 150, 105, 0.08)',

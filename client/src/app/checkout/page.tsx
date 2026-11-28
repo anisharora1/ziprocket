@@ -65,6 +65,10 @@ interface BillDetails {
     minOrderValueFood?: number;
     minOrderValueGrocery?: number;
     deliveryFee: number;
+    standardDeliveryFee?: number;
+    farAwayFee?: number;
+    farAwayBandLabel?: string;
+    farDistanceFeeActive?: boolean;
     freeDeliveryThreshold?: number;
     smallOrderFee: number;
     platformFee: number;
@@ -101,6 +105,7 @@ const getFeasibilityErrorMessage = (reason?: string, fallbackMessage?: string): 
 export default function CheckoutPage() {
     const router = useRouter();
     const [placingOrder, setPlacingOrder] = useState(false);
+    const [showFarAwayInfo, setShowFarAwayInfo] = useState(false);
     // Prevents the empty-cart early return from firing after clearCart() is called on success.
     // Without this, React re-renders → cart.items.length===0 → empty-cart screen replaces the success overlay.
     const [orderPlaced, setOrderPlaced] = useState(false);
@@ -692,6 +697,13 @@ export default function CheckoutPage() {
 
     // Dynamic values from server response only
     const serverDeliveryFee = billDetails?.deliveryFee !== undefined ? Number(billDetails.deliveryFee) : null;
+    const farAwayFee = Number(billDetails?.farAwayFee) || 0;
+    const standardDeliveryFee =
+        billDetails?.standardDeliveryFee !== undefined
+            ? Number(billDetails.standardDeliveryFee)
+            : (serverDeliveryFee !== null ? serverDeliveryFee - farAwayFee : null);
+    const isStandardFree = standardDeliveryFee === 0;
+    const farAwayBandLabel = billDetails?.farAwayBandLabel ? String(billDetails.farAwayBandLabel).trim() : "";
     const serverGST = billDetails?.gst !== undefined ? Number(billDetails.gst) : null;
     const serverGrandTotal = billDetails?.grandTotal !== undefined ? Number(billDetails.grandTotal) : null;
     const serverDistanceKm = billDetails?.distanceKm !== undefined ? Number(billDetails.distanceKm) : null;
@@ -699,7 +711,7 @@ export default function CheckoutPage() {
 
     const activeFreeDeliveryThreshold = Number(billDetails?.freeDeliveryThreshold) || 0;
     const amountNeededForFreeDelivery = activeFreeDeliveryThreshold - itemTotal;
-    const isEligibleForFreeDeliveryNudge = (serverDeliveryFee ?? 0) > 0 && amountNeededForFreeDelivery > 0 && activeFreeDeliveryThreshold > 0;
+    const isEligibleForFreeDeliveryNudge = (standardDeliveryFee ?? 0) > 0 && amountNeededForFreeDelivery > 0 && activeFreeDeliveryThreshold > 0;
 
     const isMixedOrder = Boolean(cart.isMixed || (cart.orderType === 'food' && (cart.groceryItems?.length || 0) > 0));
     const foodShortfall = billDetails?.foodShortfall !== undefined ? Number(billDetails.foodShortfall) : 0;
@@ -1398,7 +1410,7 @@ export default function CheckoutPage() {
                     <div className="h-16 bg-slate-50 rounded-xl animate-pulse flex items-center justify-center text-slate-400 text-xs font-medium">
                         Calculating...
                     </div>
-                ) : serverDeliveryFee === 0 && !checkoutError && billDetails?.isDeliverable === true ? (
+                ) : isStandardFree && farAwayFee === 0 && !checkoutError && billDetails?.isDeliverable === true ? (
                     <div className="bg-emerald-50 rounded-xl p-3.5 border border-emerald-100 flex items-start gap-3">
                         <div className="w-8 h-8 rounded-full bg-emerald-100 flex items-center justify-center text-emerald-700 shrink-0 mt-0.5">
                             <MdCelebration className="text-[16px]" />
@@ -1406,6 +1418,18 @@ export default function CheckoutPage() {
                         <div>
                             <h3 className="font-semibold text-emerald-850 text-[14px]">Mubarak ho! FREE delivery lag gayi! 🎉</h3>
                             <p className="text-[12px] text-emerald-600 mt-0.5 font-medium">Aapke order par delivery charge bilkul FREE hai.</p>
+                        </div>
+                    </div>
+                ) : isStandardFree && farAwayFee > 0 && !checkoutError && billDetails?.isDeliverable === true ? (
+                    <div className="bg-emerald-50 rounded-xl p-3.5 border border-emerald-100 flex items-start gap-3">
+                        <div className="w-8 h-8 rounded-full bg-emerald-100 flex items-center justify-center text-emerald-700 shrink-0 mt-0.5">
+                            <MdCelebration className="text-[16px]" />
+                        </div>
+                        <div>
+                            <h3 className="font-semibold text-emerald-850 text-[14px]">Delivery charge FREE hai!</h3>
+                            <p className="text-[12px] text-emerald-700 mt-0.5 font-medium">
+                                Sirf far-away delivery charge ₹{farAwayFee} lagega (aapka address {serverDistanceKm ?? 0} km door hai).
+                            </p>
                         </div>
                     </div>
                 ) : !checkoutError && billDetails?.isDeliverable === true && serverDistanceKm !== null ? (
@@ -1675,10 +1699,21 @@ export default function CheckoutPage() {
                                 <div className="flex items-center gap-2.5 bg-emerald-50 border border-emerald-200 rounded-2xl p-3.5 mb-3">
                                     <MdLocalShipping className="text-emerald-600 text-xl shrink-0" />
                                     <p className="text-[12px] font-bold text-emerald-800">
-                                        ₹{amountNeededForFreeDelivery.toFixed(0)} aur add karo, FREE delivery pao! 🚚
-                                        <span className="block text-[10px] font-medium text-emerald-600 mt-0.5">
-                                            Bas ₹{amountNeededForFreeDelivery.toFixed(0)} ka samaan aur jodein aur FREE delivery paayein
-                                        </span>
+                                        {farAwayFee > 0 ? (
+                                            <>
+                                                ₹{amountNeededForFreeDelivery.toFixed(0)} aur add karo, delivery charge FREE (far-away charge alag se lagega) 🚚
+                                                <span className="block text-[10px] font-medium text-emerald-700 mt-0.5">
+                                                    Bas ₹{amountNeededForFreeDelivery.toFixed(0)} ka samaan aur jodein aur FREE standard delivery paayein (far-away charge alag se lagega)
+                                                </span>
+                                            </>
+                                        ) : (
+                                            <>
+                                                ₹{amountNeededForFreeDelivery.toFixed(0)} aur add karo, FREE delivery pao! 🚚
+                                                <span className="block text-[10px] font-medium text-emerald-600 mt-0.5">
+                                                    Bas ₹{amountNeededForFreeDelivery.toFixed(0)} ka samaan aur jodein aur FREE delivery paayein
+                                                </span>
+                                            </>
+                                        )}
                                     </p>
                                 </div>
                             )}
@@ -1725,17 +1760,48 @@ export default function CheckoutPage() {
                                 <div className="flex justify-between text-slate-600">
                                     <span>Delivery Charge</span>
                                     <span className="text-slate-900 font-medium">
-                                        {serverDeliveryFee !== null ? (
-                                            serverDeliveryFee === 0 ? (
+                                        {standardDeliveryFee !== null ? (
+                                            standardDeliveryFee === 0 ? (
                                                 <span className="text-emerald-600 font-bold uppercase">FREE</span>
                                             ) : (
-                                                `₹${serverDeliveryFee.toFixed(2)}`
+                                                `₹${standardDeliveryFee.toFixed(2)}`
                                             )
                                         ) : (
                                             <span className="text-slate-400">Calculating...</span>
                                         )}
                                     </span>
                                 </div>
+
+                                {farAwayFee > 0 && (
+                                    <div className="space-y-1">
+                                        <div className="flex justify-between text-slate-600 items-center">
+                                            <span className="flex items-center gap-1">
+                                                <span>
+                                                    Far-away delivery charge{farAwayBandLabel ? ` (${farAwayBandLabel})` : ""}
+                                                </span>
+                                                <button
+                                                    type="button"
+                                                    onClick={() => setShowFarAwayInfo((prev) => !prev)}
+                                                    aria-label="Far-away delivery charge info"
+                                                    aria-expanded={showFarAwayInfo}
+                                                    title={`Aapka address ${serverDistanceKm ?? 0} km door hai, isliye yeh charge lagta hai. FREE delivery ke baad bhi yeh lagta hai.`}
+                                                    className="text-slate-500 hover:text-slate-700 focus:outline-none focus:ring-2 focus:ring-[#FF5C00]/30 rounded-full p-0.5 inline-flex items-center justify-center"
+                                                >
+                                                    <MdInfo className="text-[14px]" />
+                                                </button>
+                                            </span>
+                                            <span className="text-slate-900 font-medium">₹{farAwayFee.toFixed(2)}</span>
+                                        </div>
+                                        {showFarAwayInfo && (
+                                            <div
+                                                role="note"
+                                                className="text-[11px] text-slate-700 bg-slate-50 border border-slate-200 rounded-lg px-2.5 py-2 leading-relaxed"
+                                            >
+                                                Aapka address {serverDistanceKm ?? 0} km door hai, isliye yeh charge lagta hai. FREE delivery ke baad bhi yeh lagta hai.
+                                            </div>
+                                        )}
+                                    </div>
+                                )}
 
                                 {Number(billDetails.smallOrderFee) > 0 && (
                                     <div className="flex justify-between text-[#FF5C00]">
