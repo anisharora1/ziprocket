@@ -361,6 +361,110 @@ async function runTests() {
         );
     }
 
+    // k) F1b extra bill fields & invariant (deliveryFee === deliveryTotalBeforeDiscount - deliveryDiscount)
+    {
+        const zoneWithBands: BillZoneParams = {
+            ...baseZone,
+            farDistanceFeeActive: true,
+            farDistanceBands: [
+                { fromKm: 5, toKm: 7, fee: 15, label: "5-7 km" },
+                { fromKm: 7, toKm: 10, fee: 25, label: "7-10 km" }
+            ]
+        };
+
+        const scenarios = [
+            {
+                name: "below threshold @ 3 km, surge off, far on",
+                zone: zoneWithBands,
+                itemTotal: 200,
+                km: 3,
+                type: "food" as const,
+                exp: { base: 20, surge: 0, freeDisc: 0, far: 0, fromKm: null, before: 20, disc: 0, fee: 20 }
+            },
+            {
+                name: "below threshold @ 7.1 km, surge off, far on",
+                zone: zoneWithBands,
+                itemTotal: 200,
+                km: 7.1,
+                type: "food" as const,
+                exp: { base: 41, surge: 0, freeDisc: 0, far: 25, fromKm: 7, before: 66, disc: 0, fee: 66 }
+            },
+            {
+                name: "above threshold @ 3 km, surge off, far on",
+                zone: zoneWithBands,
+                itemTotal: 400,
+                km: 3,
+                type: "food" as const,
+                exp: { base: 20, surge: 0, freeDisc: 20, far: 0, fromKm: null, before: 20, disc: 20, fee: 0 }
+            },
+            {
+                name: "above threshold @ 7.1 km, surge off, far on",
+                zone: zoneWithBands,
+                itemTotal: 400,
+                km: 7.1,
+                type: "food" as const,
+                exp: { base: 41, surge: 0, freeDisc: 41, far: 25, fromKm: 7, before: 66, disc: 41, fee: 25 }
+            },
+            {
+                name: "below threshold @ 7.1 km, surge 1.5x, far on",
+                zone: { ...zoneWithBands, surgeActive: true, surgeMultiplier: 1.5 },
+                itemTotal: 200,
+                km: 7.1,
+                type: "food" as const,
+                exp: { base: 41, surge: 21, freeDisc: 0, far: 25, fromKm: 7, before: 87, disc: 0, fee: 87 }
+            },
+            {
+                name: "above threshold @ 7.1 km, surge 1.5x, far on (waived -> surge 0)",
+                zone: { ...zoneWithBands, surgeActive: true, surgeMultiplier: 1.5 },
+                itemTotal: 400,
+                km: 7.1,
+                type: "food" as const,
+                exp: { base: 41, surge: 0, freeDisc: 41, far: 25, fromKm: 7, before: 66, disc: 41, fee: 25 }
+            },
+            {
+                name: "below threshold @ 7.1 km, surge off, far off",
+                zone: { ...zoneWithBands, farDistanceFeeActive: false },
+                itemTotal: 200,
+                km: 7.1,
+                type: "food" as const,
+                exp: { base: 41, surge: 0, freeDisc: 0, far: 0, fromKm: null, before: 41, disc: 0, fee: 41 }
+            },
+            {
+                name: "mixed order below threshold @ 7.1 km, far on",
+                zone: zoneWithBands,
+                itemTotal: 250,
+                km: 7.1,
+                type: "mixed" as const,
+                exp: { base: 41, surge: 0, freeDisc: 0, far: 25, fromKm: 7, before: 66, disc: 0, fee: 66 }
+            }
+        ];
+
+        for (const s of scenarios) {
+            const b = computeBillFromZone(
+                s.zone,
+                s.itemTotal,
+                s.km,
+                s.type,
+                s.type === "mixed" ? { isMixed: true, multiVendorFee: 5 } : undefined
+            );
+            const invariantOk = b.deliveryFee === b.deliveryTotalBeforeDiscount - b.deliveryDiscount;
+            const fieldsOk =
+                b.baseDeliveryCharge === s.exp.base &&
+                b.surgeCharge === s.exp.surge &&
+                b.freeDeliveryDiscount === s.exp.freeDisc &&
+                b.farAwayFee === s.exp.far &&
+                b.farAwayFromKm === s.exp.fromKm &&
+                b.deliveryTotalBeforeDiscount === s.exp.before &&
+                b.deliveryDiscount === s.exp.disc &&
+                b.deliveryFee === s.exp.fee;
+            report(
+                `k) F1b ${s.name}`,
+                invariantOk && fieldsOk,
+                `base=${b.baseDeliveryCharge}, surge=${b.surgeCharge}, far=${b.farAwayFee}, before=${b.deliveryTotalBeforeDiscount}, disc=${b.deliveryDiscount}, fee=${b.deliveryFee}, fromKm=${b.farAwayFromKm}`
+            );
+        }
+    }
+
     console.log(`\n=== Summary: ${passCount} passed, ${failCount} failed ===`);
     process.exit(failCount > 0 ? 1 : 0);
 }

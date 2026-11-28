@@ -513,8 +513,13 @@ export const calculateBillDetails = async (req: Request, res: Response): Promise
                 groceryItemTotal,
                 deliveryFee: bill.deliveryFee,
                 standardDeliveryFee: bill.standardDeliveryFee,
+                baseDeliveryCharge: bill.baseDeliveryCharge,
+                freeDeliveryDiscount: bill.freeDeliveryDiscount,
                 farAwayFee: bill.farAwayFee,
                 farAwayBandLabel: bill.farAwayBandLabel,
+                farAwayFromKm: bill.farAwayFromKm,
+                deliveryTotalBeforeDiscount: bill.deliveryTotalBeforeDiscount,
+                deliveryDiscount: bill.deliveryDiscount,
                 farDistanceFeeActive: Boolean(activeZone.farDistanceFeeActive),
                 ...(activeZone.farDistanceFeeActive
                     ? {
@@ -665,8 +670,13 @@ export const calculateBillDetails = async (req: Request, res: Response): Promise
             itemTotal,
             deliveryFee: bill.deliveryFee,
             standardDeliveryFee: bill.standardDeliveryFee,
+            baseDeliveryCharge: bill.baseDeliveryCharge,
+            freeDeliveryDiscount: bill.freeDeliveryDiscount,
             farAwayFee: bill.farAwayFee,
             farAwayBandLabel: bill.farAwayBandLabel,
+            farAwayFromKm: bill.farAwayFromKm,
+            deliveryTotalBeforeDiscount: bill.deliveryTotalBeforeDiscount,
+            deliveryDiscount: bill.deliveryDiscount,
             farDistanceFeeActive: Boolean(activeZone.farDistanceFeeActive),
             ...(activeZone.farDistanceFeeActive
                 ? {

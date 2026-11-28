@@ -49,6 +49,15 @@ interface BillDetails {
   minOrderValueFood?: number;
   minOrderValueGrocery?: number;
   deliveryFee: number;
+  standardDeliveryFee?: number;
+  baseDeliveryCharge?: number;
+  freeDeliveryDiscount?: number;
+  farAwayFee?: number;
+  farAwayBandLabel?: string;
+  farAwayFromKm?: number | null;
+  farDistanceFeeActive?: boolean;
+  deliveryTotalBeforeDiscount?: number;
+  deliveryDiscount?: number;
   freeDeliveryThreshold?: number;
   smallOrderFee?: number;
   platformFee?: number;
@@ -131,6 +140,7 @@ export default function CheckoutScreen() {
   const { promptPermission } = useNotification();
 
   const [placingOrder, setPlacingOrder] = useState(false);
+  const [showDeliveryBreakdown, setShowDeliveryBreakdown] = useState(false);
   const placingOrderRef = useRef(false);
   const [orderPlaced, setOrderPlaced] = useState(false);
   const [vendorAvailability, setVendorAvailability] = useState<string>('open');
@@ -511,6 +521,29 @@ export default function CheckoutScreen() {
   // Derived values directly from server bill (no fallback fee/tax/distance)
   const serverDeliveryFee =
     billDetails?.deliveryFee !== undefined ? Number(billDetails.deliveryFee) : null;
+  const farAwayFee = Number(billDetails?.farAwayFee) || 0;
+  const surgeChargeVal = Number(billDetails?.surgeCharge) || 0;
+  const standardDeliveryFee =
+    billDetails?.standardDeliveryFee !== undefined
+      ? Number(billDetails.standardDeliveryFee)
+      : (serverDeliveryFee !== null ? Math.max(0, serverDeliveryFee - farAwayFee) : null);
+  const isStandardFree = standardDeliveryFee === 0;
+  const deliveryDiscount =
+    billDetails?.deliveryDiscount !== undefined
+      ? Number(billDetails.deliveryDiscount) || 0
+      : (Number(billDetails?.freeDeliveryDiscount) || 0);
+  const baseDeliveryCharge =
+    billDetails?.baseDeliveryCharge !== undefined
+      ? Number(billDetails.baseDeliveryCharge) || 0
+      : Math.max(0, (standardDeliveryFee ?? 0) - surgeChargeVal + deliveryDiscount);
+  const deliveryTotalBeforeDiscount =
+    billDetails?.deliveryTotalBeforeDiscount !== undefined
+      ? Number(billDetails.deliveryTotalBeforeDiscount) || 0
+      : baseDeliveryCharge + surgeChargeVal + farAwayFee;
+  const farAwayFromKm =
+    billDetails?.farAwayFromKm !== undefined && billDetails?.farAwayFromKm !== null
+      ? Number(billDetails.farAwayFromKm)
+      : null;
   const serverGST = billDetails?.gst !== undefined ? Number(billDetails.gst) : null;
   const serverGrandTotal =
     billDetails?.grandTotal !== undefined ? Number(billDetails.grandTotal) : null;
@@ -522,8 +555,8 @@ export default function CheckoutScreen() {
   const activeFreeDeliveryThreshold = Number(billDetails?.freeDeliveryThreshold) || 0;
   const amountNeededForFreeDelivery = activeFreeDeliveryThreshold - itemTotal;
   const isEligibleForFreeDeliveryNudge =
-    serverDeliveryFee !== null &&
-    serverDeliveryFee > 0 &&
+    standardDeliveryFee !== null &&
+    standardDeliveryFee > 0 &&
     amountNeededForFreeDelivery > 0 &&
     activeFreeDeliveryThreshold > 0;
 
@@ -1167,7 +1200,7 @@ export default function CheckoutScreen() {
         {/* Free Delivery or Safe Delivery Banner */}
         {loadingBill ? (
           <View style={styles.skeletonBanner} />
-        ) : serverDeliveryFee === 0 && !checkoutError ? (
+        ) : isStandardFree && farAwayFee === 0 && !checkoutError ? (
           <View style={styles.emeraldBanner}>
             <View style={styles.emeraldIconBadge}>
               <MaterialIcons name="celebration" size={16} color={Colors.emerald700} />
@@ -1178,6 +1211,19 @@ export default function CheckoutScreen() {
               </Text>
               <Text style={styles.emeraldBannerDesc}>
                 Aapke order par delivery charge bilkul FREE hai.
+              </Text>
+            </View>
+          </View>
+        ) : isStandardFree && farAwayFee > 0 && !checkoutError ? (
+          <View style={styles.emeraldBanner}>
+            <View style={styles.emeraldIconBadge}>
+              <MaterialIcons name="celebration" size={16} color={Colors.emerald700} />
+            </View>
+            <View style={styles.bannerTextCol}>
+              <Text style={styles.emeraldBannerTitle}>Delivery charge FREE hai!</Text>
+              <Text style={styles.emeraldBannerDesc}>
+                Sirf far-away delivery charge ₹{farAwayFee} lagega (aapka address{' '}
+                {serverDistanceKm ?? 0} km door hai).
               </Text>
             </View>
           </View>
@@ -1499,10 +1545,14 @@ export default function CheckoutScreen() {
                   <MaterialIcons name="local-shipping" size={18} color={Colors.emerald600} />
                   <View style={styles.nudgeTextCol}>
                     <Text style={styles.nudgeTitle}>
-                      ₹{amountNeededForFreeDelivery.toFixed(0)} aur add karo, FREE delivery pao! 🚚
+                      {farAwayFee > 0
+                        ? `₹${amountNeededForFreeDelivery.toFixed(0)} aur add karo, delivery charge FREE (far-away charge alag se lagega) 🚚`
+                        : `₹${amountNeededForFreeDelivery.toFixed(0)} aur add karo, FREE delivery pao! 🚚`}
                     </Text>
                     <Text style={styles.nudgeSub}>
-                      Bas ₹{amountNeededForFreeDelivery.toFixed(0)} ka samaan aur jodein
+                      {farAwayFee > 0
+                        ? `Bas ₹${amountNeededForFreeDelivery.toFixed(0)} ka samaan aur jodein (far-away charge alag se lagega)`
+                        : `Bas ₹${amountNeededForFreeDelivery.toFixed(0)} ka samaan aur jodein`}
                     </Text>
                   </View>
                 </View>
@@ -1553,26 +1603,45 @@ export default function CheckoutScreen() {
               <View style={styles.breakdownRows}>
                 {Number(billDetails?.itemTotal ?? itemTotal) > 0 ? (
                   <View style={styles.billRow}>
-                    <Text style={styles.billLabel}>Item Total</Text>
+                    <Text style={styles.billLabel}>Item total</Text>
                     <Text style={styles.billVal}>
                       ₹{(Number(billDetails?.itemTotal ?? itemTotal) || 0).toFixed(2)}
                     </Text>
                   </View>
                 ) : null}
 
-                {serverDeliveryFee !== null ? (
-                  serverDeliveryFee > 0 ? (
-                    <View style={styles.billRow}>
-                      <Text style={styles.billLabel}>Delivery Charge</Text>
-                      <Text style={styles.billVal}>{`₹${serverDeliveryFee.toFixed(2)}`}</Text>
+                <View style={styles.billRow}>
+                  <Pressable
+                    onPress={() => {
+                      if (billDetails?.isDeliverable === true && serverDeliveryFee !== null) {
+                        setShowDeliveryBreakdown(true);
+                      }
+                    }}
+                    accessibilityRole="button"
+                    accessibilityLabel="Delivery charge details"
+                    style={styles.deliveryTriggerBtn}
+                  >
+                    <Text style={[styles.billLabel, styles.deliveryDottedLabel]}>
+                      Delivery partner fee
+                    </Text>
+                  </Pressable>
+                  {serverDeliveryFee !== null ? (
+                    <View style={styles.deliveryValueRow}>
+                      {deliveryDiscount > 0 ? (
+                        <Text style={styles.deliveryStrikeVal}>
+                          {`₹${deliveryTotalBeforeDiscount.toFixed(2)}`}
+                        </Text>
+                      ) : null}
+                      {serverDeliveryFee === 0 ? (
+                        <Text style={[styles.billVal, styles.freeGreen]}>FREE</Text>
+                      ) : (
+                        <Text style={styles.billVal}>{`₹${serverDeliveryFee.toFixed(2)}`}</Text>
+                      )}
                     </View>
-                  ) : null
-                ) : (
-                  <View style={styles.billRow}>
-                    <Text style={styles.billLabel}>Delivery Charge</Text>
+                  ) : (
                     <Text style={styles.billCalculatingVal}>Calculating...</Text>
-                  </View>
-                )}
+                  )}
+                </View>
 
                 {billDetails && Number(billDetails.smallOrderFee) > 0 ? (
                   <View style={styles.billRow}>
@@ -1682,7 +1751,113 @@ export default function CheckoutScreen() {
             </>
           ) : null}
         </View>
+
+        {!loadingBill &&
+          !checkoutError &&
+          billDetails?.isDeliverable === true &&
+          farAwayFee > 0 ? (
+          <View style={styles.farAwayNoteBox}>
+            <MaterialIcons name="info-outline" size={16} color={Colors.warning} style={styles.farAwayNoteIcon} />
+            <View style={styles.farAwayNoteContent}>
+              <Text style={styles.farAwayNoteText}>
+                <Text style={styles.farAwayNoteBold}>Long distance delivery charge: </Text>
+                {`Aapka address ${serverDistanceKm ?? 0} km door hai. ${
+                  farAwayFromKm !== null ? `${farAwayFromKm} km se zyada door` : 'Door'
+                } ke orders par ₹${farAwayFee} ka long distance charge lagta hai. Yeh FREE delivery lagne ke baad bhi lagta hai.`}
+              </Text>
+              {deliveryDiscount > 0 ? (
+                <Text style={styles.farAwayNoteSubText}>
+                  FREE delivery ka fayda sirf base fee par milta hai.
+                </Text>
+              ) : null}
+            </View>
+          </View>
+        ) : null}
       </ScrollView>
+
+      {/* Delivery Charge Breakdown Modal */}
+      <Modal
+        visible={showDeliveryBreakdown}
+        transparent
+        animationType="fade"
+        onRequestClose={() => setShowDeliveryBreakdown(false)}
+      >
+        <Pressable
+          style={styles.breakdownBackdrop}
+          onPress={() => setShowDeliveryBreakdown(false)}
+        >
+          <Pressable
+            style={styles.breakdownCard}
+            onPress={() => {}}
+          >
+            <Text style={styles.breakdownTitle}>Delivery Charge Breakdown</Text>
+            <View style={styles.breakdownList}>
+              <View style={styles.breakdownItemRow}>
+                <Text style={styles.breakdownItemLabel}>Base fee</Text>
+                <Text style={styles.breakdownItemVal}>{`₹${baseDeliveryCharge.toFixed(2)}`}</Text>
+              </View>
+
+              {farAwayFee > 0 ? (
+                <View style={styles.breakdownItemRow}>
+                  <View style={styles.breakdownLabelCol}>
+                    <Text style={styles.breakdownItemLabel}>Long distance fee</Text>
+                    {farAwayFromKm !== null ? (
+                      <Text style={styles.breakdownItemSub}>
+                        {`charged from ${farAwayFromKm} km onwards`}
+                      </Text>
+                    ) : null}
+                  </View>
+                  <Text style={styles.breakdownItemVal}>{`₹${farAwayFee.toFixed(2)}`}</Text>
+                </View>
+              ) : null}
+
+              {surgeChargeVal > 0 ? (
+                <View style={styles.breakdownItemRow}>
+                  <Text style={styles.breakdownItemLabel}>Surge surcharge</Text>
+                  <Text style={styles.breakdownItemVal}>{`₹${surgeChargeVal.toFixed(2)}`}</Text>
+                </View>
+              ) : null}
+
+              {deliveryDiscount > 0 ? (
+                <View style={styles.breakdownItemRow}>
+                  <Text style={[styles.breakdownItemLabel, styles.breakdownDiscountText]}>
+                    Free delivery discount
+                  </Text>
+                  <Text style={[styles.breakdownItemVal, styles.breakdownDiscountText]}>
+                    {`-₹${deliveryDiscount.toFixed(2)}`}
+                  </Text>
+                </View>
+              ) : null}
+
+              <View style={styles.breakdownFinalRow}>
+                <Text style={styles.breakdownFinalLabel}>Delivery charge to pay</Text>
+                <Text
+                  style={[
+                    styles.breakdownFinalVal,
+                    serverDeliveryFee === 0 && styles.freeGreen,
+                  ]}
+                >
+                  {serverDeliveryFee === 0
+                    ? 'FREE'
+                    : `₹${(serverDeliveryFee ?? 0).toFixed(2)}`}
+                </Text>
+              </View>
+            </View>
+
+            <Pressable
+              onPress={() => setShowDeliveryBreakdown(false)}
+              accessibilityRole="button"
+              accessibilityLabel="Close delivery charge breakdown"
+              style={({ pressed }) => [
+                styles.breakdownOkayBtn,
+                pressed && { opacity: 0.85 },
+              ]}
+            >
+              <Text style={styles.breakdownOkayText}>OKAY</Text>
+            </Pressable>
+          </Pressable>
+        </Pressable>
+      </Modal>
 
       {/* 8. Fixed Bottom Action Bar */}
       <View style={[styles.bottomBar, { paddingBottom: Math.max(insets.bottom, 12) }]}>
@@ -2809,6 +2984,158 @@ const styles = StyleSheet.create({
     color: Colors.emerald600,
     fontFamily: FontFamily.extraBold,
     fontWeight: '800',
+  },
+  deliveryTriggerBtn: {
+    minHeight: 44,
+    justifyContent: 'center',
+    paddingRight: Spacing.sm,
+  },
+  deliveryDottedLabel: {
+    borderBottomWidth: 1,
+    borderStyle: 'dotted',
+    borderBottomColor: Colors.slate400,
+    paddingBottom: 1,
+  },
+  deliveryValueRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: Spacing.xs + 2,
+  },
+  deliveryStrikeVal: {
+    fontFamily: FontFamily.medium,
+    fontSize: 13,
+    color: Colors.textMuted,
+    textDecorationLine: 'line-through',
+  },
+  farAwayNoteBox: {
+    marginHorizontal: Spacing.md,
+    marginTop: Spacing.sm,
+    backgroundColor: Colors.warningLight,
+    borderWidth: 1,
+    borderColor: Colors.warning,
+    borderRadius: BorderRadius.lg,
+    padding: Spacing.sm + 4,
+    flexDirection: 'row',
+    alignItems: 'flex-start',
+    gap: Spacing.sm,
+  },
+  farAwayNoteIcon: {
+    marginTop: 2,
+  },
+  farAwayNoteContent: {
+    flex: 1,
+    gap: Spacing.xs,
+  },
+  farAwayNoteText: {
+    fontFamily: FontFamily.medium,
+    fontSize: 12,
+    lineHeight: 17,
+    color: Colors.slate800,
+  },
+  farAwayNoteBold: {
+    fontFamily: FontFamily.bold,
+    fontWeight: '700',
+    color: Colors.slate900,
+  },
+  farAwayNoteSubText: {
+    fontFamily: FontFamily.bold,
+    fontWeight: '700',
+    fontSize: 12,
+    lineHeight: 16,
+    color: Colors.warning,
+  },
+  breakdownBackdrop: {
+    flex: 1,
+    backgroundColor: Colors.overlay,
+    justifyContent: 'center',
+    alignItems: 'center',
+    padding: Spacing.md,
+  },
+  breakdownCard: {
+    width: '100%',
+    maxWidth: 360,
+    backgroundColor: Colors.surface,
+    borderRadius: BorderRadius.xl,
+    padding: Spacing.md + 4,
+    gap: Spacing.md,
+    ...Shadows.md,
+  },
+  breakdownTitle: {
+    fontFamily: FontFamily.bold,
+    fontWeight: '700',
+    fontSize: 16,
+    color: Colors.slate900,
+  },
+  breakdownList: {
+    gap: 0,
+  },
+  breakdownItemRow: {
+    flexDirection: 'row',
+    justifyContent: 'space-between',
+    alignItems: 'center',
+    paddingVertical: Spacing.sm + 2,
+    borderBottomWidth: 1,
+    borderStyle: 'dashed',
+    borderBottomColor: Colors.border,
+    gap: Spacing.sm,
+  },
+  breakdownLabelCol: {
+    flex: 1,
+  },
+  breakdownItemLabel: {
+    fontFamily: FontFamily.medium,
+    fontSize: 13,
+    color: Colors.slate700,
+  },
+  breakdownItemSub: {
+    fontFamily: FontFamily.regular,
+    fontSize: 11,
+    color: Colors.textSecondary,
+    marginTop: 2,
+  },
+  breakdownItemVal: {
+    fontFamily: FontFamily.bold,
+    fontWeight: '700',
+    fontSize: 13,
+    color: Colors.slate900,
+  },
+  breakdownDiscountText: {
+    color: Colors.emerald600,
+    fontFamily: FontFamily.bold,
+    fontWeight: '700',
+  },
+  breakdownFinalRow: {
+    flexDirection: 'row',
+    justifyContent: 'space-between',
+    alignItems: 'center',
+    paddingTop: Spacing.sm + 4,
+  },
+  breakdownFinalLabel: {
+    fontFamily: FontFamily.bold,
+    fontWeight: '700',
+    fontSize: 14,
+    color: Colors.slate900,
+  },
+  breakdownFinalVal: {
+    fontFamily: FontFamily.extraBold,
+    fontWeight: '800',
+    fontSize: 14,
+    color: Colors.slate900,
+  },
+  breakdownOkayBtn: {
+    backgroundColor: Colors.primary,
+    borderRadius: BorderRadius.lg,
+    minHeight: 44,
+    alignItems: 'center',
+    justifyContent: 'center',
+    paddingVertical: Spacing.sm + 2,
+  },
+  breakdownOkayText: {
+    fontFamily: FontFamily.extraBold,
+    fontWeight: '800',
+    fontSize: 13,
+    color: Colors.white,
+    letterSpacing: 0.6,
   },
   discountRow: {
     backgroundColor: 'rgba(5, 150, 105, 0.08)',

@@ -50,8 +50,13 @@ export interface BillDetails {
     itemTotal: number;
     deliveryFee: number;
     standardDeliveryFee: number;
+    baseDeliveryCharge: number;
+    freeDeliveryDiscount: number;
     farAwayFee: number;
     farAwayBandLabel: string;
+    farAwayFromKm: number | null;
+    deliveryTotalBeforeDiscount: number;
+    deliveryDiscount: number;
     smallOrderFee: number;
     surgeCharge: number;
     platformFee: number;
@@ -72,10 +77,10 @@ export interface BillDetails {
 export function computeFarAwayFee(
     zone: Pick<BillZoneParams, "radiusKm" | "farDistanceFeeActive" | "farDistanceBands">,
     distanceKm: number
-): { roundedDistance: number; farAwayFee: number; farAwayBandLabel: string } {
+): { roundedDistance: number; farAwayFee: number; farAwayBandLabel: string; farAwayFromKm: number | null } {
     const roundedDistance = Math.round(distanceKm * 10) / 10;
     if (!zone.farDistanceFeeActive || !Array.isArray(zone.farDistanceBands) || zone.farDistanceBands.length === 0) {
-        return { roundedDistance, farAwayFee: 0, farAwayBandLabel: "" };
+        return { roundedDistance, farAwayFee: 0, farAwayBandLabel: "", farAwayFromKm: null };
     }
 
     for (const band of zone.farDistanceBands) {
@@ -92,12 +97,13 @@ export function computeFarAwayFee(
             return {
                 roundedDistance,
                 farAwayFee: Math.round(band.fee),
-                farAwayBandLabel: band.label ? String(band.label) : ""
+                farAwayBandLabel: band.label ? String(band.label) : "",
+                farAwayFromKm: band.fromKm
             };
         }
     }
 
-    return { roundedDistance, farAwayFee: 0, farAwayBandLabel: "" };
+    return { roundedDistance, farAwayFee: 0, farAwayBandLabel: "", farAwayFromKm: null };
 }
 
 /**
@@ -123,14 +129,15 @@ export function computeBillFromZone(
         rawDeliveryFee += extraDistance * zone.extraFeePerKm;
     }
 
-    // Clamp within min & max caps
-    let standardDeliveryFee = Math.min(zone.maxDeliveryFee, Math.max(zone.minDeliveryFee, rawDeliveryFee));
-    standardDeliveryFee = Math.ceil(standardDeliveryFee);
+    // Clamp within min & max caps (baseDeliveryCharge is before free-delivery waiver and surge)
+    const baseDeliveryCharge = Math.ceil(
+        Math.min(zone.maxDeliveryFee, Math.max(zone.minDeliveryFee, rawDeliveryFee))
+    );
 
     // Free delivery threshold (waives standard delivery fee only, NOT farAwayFee)
-    if (itemTotal >= zone.freeDeliveryThreshold) {
-        standardDeliveryFee = 0;
-    }
+    const isFreeDeliveryWaived = itemTotal >= zone.freeDeliveryThreshold;
+    const freeDeliveryDiscount = isFreeDeliveryWaived ? baseDeliveryCharge : 0;
+    let standardDeliveryFee = isFreeDeliveryWaived ? 0 : baseDeliveryCharge;
 
     // ── Small Order Handling Fee ────────────────────────────────────────
     let smallOrderFee = 0;
@@ -146,11 +153,13 @@ export function computeBillFromZone(
     }
 
     // ── Far-Distance Delivery Band Charge ──────────────────────────────
-    const { farAwayFee, farAwayBandLabel } = computeFarAwayFee(zone, distanceKm);
+    const { farAwayFee, farAwayBandLabel, farAwayFromKm } = computeFarAwayFee(zone, distanceKm);
 
     // deliveryFee is the TOTAL delivery-related charge (standardDeliveryFee + farAwayFee),
     // so every existing caller, the saved Order.deliveryCharge, and cancellation refund keep working.
     const deliveryFee = standardDeliveryFee + farAwayFee;
+    const deliveryTotalBeforeDiscount = baseDeliveryCharge + surgeCharge + farAwayFee;
+    const deliveryDiscount = freeDeliveryDiscount;
 
     // ── Flat Fees ──────────────────────────────────────────────────────
     const platformFee = zone.platformFeeActive ? zone.platformFee : 0;
@@ -181,8 +190,13 @@ export function computeBillFromZone(
         itemTotal,
         deliveryFee,
         standardDeliveryFee,
+        baseDeliveryCharge,
+        freeDeliveryDiscount,
         farAwayFee,
         farAwayBandLabel,
+        farAwayFromKm,
+        deliveryTotalBeforeDiscount,
+        deliveryDiscount,
         smallOrderFee,
         surgeCharge,
         platformFee,
