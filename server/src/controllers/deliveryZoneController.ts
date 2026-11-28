@@ -7,7 +7,8 @@ import { validateCoupon } from "./couponController";
 import { findApplicableZone } from "../services/deliveryRadiusService";
 import * as zoneCacheService from "../services/zoneCacheService";
 import * as redisService from "../services/redisService";
-import { computeBillFromZone } from "../utils/billCalculator";
+import { computeBillFromZone, computeFarAwayFee } from "../utils/billCalculator";
+import { validateAndNormalizeFarDistanceConfig } from "../validators/schemas";
 import { quoteDelivery, quoteMixedDelivery } from "../services/deliveryQuoteService";
 import PlatformSettings from "../models/PlatformSettings";
 import { verifyItemPrices } from "../utils/itemVerification";
@@ -24,11 +25,22 @@ export const createDeliveryZone = async (req: Request, res: Response): Promise<v
             smallOrderThreshold, smallOrderFee, smallOrderFeeActive,
             platformFee, platformFeeActive, gstPercentage, gstActive,
             packagingCharge, packagingChargeActive, convenienceFee, convenienceFeeActive,
-            surgeMultiplier, surgeActive, multiVendorFee
+            surgeMultiplier, surgeActive, multiVendorFee,
+            farDistanceFeeActive, farDistanceBands
         } = req.body;
 
         if (maxDeliveryFee !== undefined && minDeliveryFee !== undefined && Number(maxDeliveryFee) < Number(minDeliveryFee)) {
             res.status(400).json({ success: false, message: "Maximum delivery cap cannot be lower than the minimum delivery cap." });
+            return;
+        }
+
+        const farValidation = validateAndNormalizeFarDistanceConfig({
+            farDistanceFeeActive,
+            farDistanceBands,
+            radiusKm: radiusKm !== undefined ? Number(radiusKm) : 10
+        });
+        if (!farValidation.isValid) {
+            res.status(400).json({ success: false, message: farValidation.message });
             return;
         }
 
@@ -39,7 +51,9 @@ export const createDeliveryZone = async (req: Request, res: Response): Promise<v
             platformFee, platformFeeActive, gstPercentage, gstActive,
             packagingCharge, packagingChargeActive, convenienceFee, convenienceFeeActive,
             surgeMultiplier, surgeActive,
-            multiVendorFee: multiVendorFee !== undefined ? Number(multiVendorFee) : 5
+            multiVendorFee: multiVendorFee !== undefined ? Number(multiVendorFee) : 5,
+            farDistanceFeeActive: Boolean(farDistanceFeeActive),
+            farDistanceBands: farValidation.bands
         });
 
         await newZone.save();
@@ -118,11 +132,32 @@ export const updateDeliveryZone = async (req: Request, res: Response): Promise<v
             smallOrderThreshold, smallOrderFee, smallOrderFeeActive,
             platformFee, platformFeeActive, gstPercentage, gstActive,
             packagingCharge, packagingChargeActive, convenienceFee, convenienceFeeActive,
-            surgeMultiplier, surgeActive, multiVendorFee
+            surgeMultiplier, surgeActive, multiVendorFee,
+            farDistanceFeeActive, farDistanceBands
         } = req.body;
 
         if (maxDeliveryFee !== undefined && minDeliveryFee !== undefined && Number(maxDeliveryFee) < Number(minDeliveryFee)) {
             res.status(400).json({ success: false, message: "Maximum delivery cap cannot be lower than the minimum delivery cap." });
+            return;
+        }
+
+        const existingZone = await DeliveryZone.findById(req.params.id);
+        if (!existingZone) {
+            res.status(404).json({ success: false, message: "Delivery zone not found" });
+            return;
+        }
+
+        const effectiveRadiusKm = radiusKm !== undefined ? Number(radiusKm) : existingZone.radiusKm;
+        const effectiveFarActive = farDistanceFeeActive !== undefined ? Boolean(farDistanceFeeActive) : Boolean(existingZone.farDistanceFeeActive);
+        const effectiveFarBands = farDistanceBands !== undefined ? farDistanceBands : (existingZone.farDistanceBands || []);
+
+        const farValidation = validateAndNormalizeFarDistanceConfig({
+            farDistanceFeeActive: effectiveFarActive,
+            farDistanceBands: effectiveFarBands,
+            radiusKm: effectiveRadiusKm
+        });
+        if (!farValidation.isValid) {
+            res.status(400).json({ success: false, message: farValidation.message });
             return;
         }
 
@@ -136,6 +171,12 @@ export const updateDeliveryZone = async (req: Request, res: Response): Promise<v
         };
         if (multiVendorFee !== undefined) {
             updateFields.multiVendorFee = Number(multiVendorFee);
+        }
+        if (farDistanceFeeActive !== undefined) {
+            updateFields.farDistanceFeeActive = Boolean(farDistanceFeeActive);
+        }
+        if (farDistanceBands !== undefined) {
+            updateFields.farDistanceBands = farValidation.bands;
         }
 
         const zone = await DeliveryZone.findByIdAndUpdate(
@@ -264,8 +305,11 @@ export const checkDeliveryFeasibilityAndFee = async (req: Request, res: Response
             totalDeliveryFee += (extraDistance * applicableZone.extraFeePerKm);
         }
 
-        let deliveryFee = Math.min(applicableZone.maxDeliveryFee, Math.max(applicableZone.minDeliveryFee, totalDeliveryFee));
-        deliveryFee = Math.ceil(deliveryFee);
+        let standardDeliveryFee = Math.min(applicableZone.maxDeliveryFee, Math.max(applicableZone.minDeliveryFee, totalDeliveryFee));
+        standardDeliveryFee = Math.ceil(standardDeliveryFee);
+
+        const { roundedDistance, farAwayFee, farAwayBandLabel } = computeFarAwayFee(applicableZone, distanceKm);
+        const deliveryFee = standardDeliveryFee + farAwayFee;
 
         let prepBuffer = orderType === "grocery" ? 5 : 15; // existing default, unchanged fallback
         if (orderType === "food" && items?.length) {
@@ -276,12 +320,25 @@ export const checkDeliveryFeasibilityAndFee = async (req: Request, res: Response
             }
         }
 
-        const responsePayload = {
+        const responsePayload: any = {
             success: true,
             isDeliverable: true,
-            distanceKm: parseFloat(distanceKm.toFixed(2)),
+            distanceKm: roundedDistance,
             durationMinutes: durationMinutes + prepBuffer, // Fulfillment Buffer (item-aware prep time or grocery packing)
             deliveryFee,
+            standardDeliveryFee,
+            farAwayFee,
+            farAwayBandLabel,
+            farDistanceFeeActive: Boolean(applicableZone.farDistanceFeeActive),
+            ...(applicableZone.farDistanceFeeActive
+                ? {
+                      farDistanceBands: (applicableZone.farDistanceBands || []).map((b: any) => ({
+                          fromKm: b.fromKm,
+                          toKm: b.toKm ?? null,
+                          fee: b.fee
+                      }))
+                  }
+                : {}),
             zoneName: applicableZone.name,
             zoneId: applicableZone._id
         };
@@ -445,6 +502,8 @@ export const calculateBillDetails = async (req: Request, res: Response): Promise
             const amountNeededForMinOrder = foodShortfall + grocerShortfall;
             const minOrderValue = minOrderValueFood + minOrderValueGrocery;
 
+            const roundedDistanceKm = Math.round(distanceKm * 10) / 10;
+
             res.status(200).json({
                 success: true,
                 zoneId: activeZone._id,
@@ -453,6 +512,19 @@ export const calculateBillDetails = async (req: Request, res: Response): Promise
                 foodItemTotal,
                 groceryItemTotal,
                 deliveryFee: bill.deliveryFee,
+                standardDeliveryFee: bill.standardDeliveryFee,
+                farAwayFee: bill.farAwayFee,
+                farAwayBandLabel: bill.farAwayBandLabel,
+                farDistanceFeeActive: Boolean(activeZone.farDistanceFeeActive),
+                ...(activeZone.farDistanceFeeActive
+                    ? {
+                          farDistanceBands: (activeZone.farDistanceBands || []).map((b: any) => ({
+                              fromKm: b.fromKm,
+                              toKm: b.toKm ?? null,
+                              fee: b.fee
+                          }))
+                      }
+                    : {}),
                 multiVendorFee: bill.multiVendorFee,
                 freeDeliveryThreshold: activeZone.freeDeliveryThreshold,
                 smallOrderFee: bill.smallOrderFee,
@@ -465,7 +537,7 @@ export const calculateBillDetails = async (req: Request, res: Response): Promise
                 couponApplied,
                 couponError,
                 grandTotal,
-                distanceKm: parseFloat(distanceKm.toFixed(2)),
+                distanceKm: roundedDistanceKm,
                 durationMinutes: durationMinutes + 15,
                 minOrderValueFood,
                 minOrderValueGrocery,
@@ -584,12 +656,27 @@ export const calculateBillDetails = async (req: Request, res: Response): Promise
         const foodShortfall = singleOrderType === "food" ? amountNeededForMinOrder : 0;
         const grocerShortfall = singleOrderType === "grocery" ? amountNeededForMinOrder : 0;
 
+        const roundedDistanceKm = Math.round(distanceKm * 10) / 10;
+
         res.status(200).json({
             success: true,
             zoneId: activeZone._id,
             zoneName: activeZone.name,
             itemTotal,
             deliveryFee: bill.deliveryFee,
+            standardDeliveryFee: bill.standardDeliveryFee,
+            farAwayFee: bill.farAwayFee,
+            farAwayBandLabel: bill.farAwayBandLabel,
+            farDistanceFeeActive: Boolean(activeZone.farDistanceFeeActive),
+            ...(activeZone.farDistanceFeeActive
+                ? {
+                      farDistanceBands: (activeZone.farDistanceBands || []).map((b: any) => ({
+                          fromKm: b.fromKm,
+                          toKm: b.toKm ?? null,
+                          fee: b.fee
+                      }))
+                  }
+                : {}),
             multiVendorFee: 0,
             freeDeliveryThreshold: activeZone.freeDeliveryThreshold,
             smallOrderFee: bill.smallOrderFee,
@@ -602,7 +689,7 @@ export const calculateBillDetails = async (req: Request, res: Response): Promise
             couponApplied,
             couponError,
             grandTotal,
-            distanceKm: parseFloat(distanceKm.toFixed(2)),
+            distanceKm: roundedDistanceKm,
             durationMinutes: durationMinutes + prepBuffer,
             minOrderValueFood,
             minOrderValueGrocery,

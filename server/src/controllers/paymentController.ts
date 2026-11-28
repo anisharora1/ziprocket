@@ -54,6 +54,7 @@ export const createPaymentIntent = async (req: Request, res: Response): Promise<
             verifiedTotal,
             verifiedBill,
             deliveryFee,
+            farAwayFee,
             applicableZone,
             calculatedDistance,
             distanceSource,
@@ -103,6 +104,7 @@ export const createPaymentIntent = async (req: Request, res: Response): Promise<
                     },
                     deliveryCharge: deliveryFee,
                     multiVendorFee: validation.multiVendorFee ?? 0,
+                    farAwayFee: farAwayFee ?? 0,
                     totalAmount: verifiedTotal,
                     grandTotalBeforeDiscount: verifiedBill?.grandTotal,
                     discountAmount,
@@ -153,6 +155,7 @@ export const createPaymentIntent = async (req: Request, res: Response): Promise<
                     deliveryAddress: formattedDeliveryAddress
                 },
                 deliveryCharge: deliveryFee,
+                farAwayFee: farAwayFee ?? 0,
                 totalAmount: verifiedTotal,
                 grandTotalBeforeDiscount: verifiedBill?.grandTotal,
                 discountAmount,

@@ -18,6 +18,7 @@ export interface IOrder extends BaseDocument {
     checkoutGroupId?: string;
     groupRole?: "food" | "grocery";
     multiVendorFee?: number;
+    farAwayFee?: number;
     rejectedBy?: Types.ObjectId[];
 
     items: {
@@ -88,6 +89,7 @@ const orderSchema = new Schema<IOrder>({
     checkoutGroupId: { type: String, default: null },
     groupRole: { type: String, enum: ["food", "grocery"], default: null },
     multiVendorFee: { type: Number, default: 0 },
+    farAwayFee: { type: Number, default: 0 },
 
     items: [
         {
