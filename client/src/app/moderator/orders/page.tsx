@@ -6,6 +6,7 @@ import ModeratorHeader from "@/components/moderator/ModeratorHeader";
 import { useOrderSocket } from "@/hooks/useOrderSocket";
 import { useGroceryOrders } from "@/hooks/useOrders";
 import { useQueryClient } from "@tanstack/react-query";
+import OptimizedImage from "@/components/OptimizedImage";
 import {
   MdSearch,
   MdReceiptLong,
@@ -267,11 +268,10 @@ export default function ModeratorOrdersPage() {
                 setActiveTab("active");
                 setPage(1);
               }}
-              className={`px-4 sm:px-5 py-2.5 rounded-xl text-xs font-bold transition-all whitespace-nowrap ${
-                activeTab === "active"
-                  ? "bg-white text-emerald-800 shadow-sm"
-                  : "text-slate-500 hover:text-slate-800"
-              }`}
+              className={`px-4 sm:px-5 py-2.5 rounded-xl text-xs font-bold transition-all whitespace-nowrap ${activeTab === "active"
+                ? "bg-white text-emerald-800 shadow-sm"
+                : "text-slate-500 hover:text-slate-800"
+                }`}
             >
               Active Orders {activeTab === "active" && meta.total !== undefined ? `(${meta.total})` : ""}
             </button>
@@ -280,11 +280,10 @@ export default function ModeratorOrdersPage() {
                 setActiveTab("completed");
                 setPage(1);
               }}
-              className={`px-4 sm:px-5 py-2.5 rounded-xl text-xs font-bold transition-all whitespace-nowrap ${
-                activeTab === "completed"
-                  ? "bg-white text-emerald-800 shadow-sm"
-                  : "text-slate-500 hover:text-slate-800"
-              }`}
+              className={`px-4 sm:px-5 py-2.5 rounded-xl text-xs font-bold transition-all whitespace-nowrap ${activeTab === "completed"
+                ? "bg-white text-emerald-800 shadow-sm"
+                : "text-slate-500 hover:text-slate-800"
+                }`}
             >
               Completed / Cancelled {activeTab === "completed" && meta.total !== undefined ? `(${meta.total})` : ""}
             </button>
@@ -293,11 +292,10 @@ export default function ModeratorOrdersPage() {
                 setActiveTab("all");
                 setPage(1);
               }}
-              className={`px-4 sm:px-5 py-2.5 rounded-xl text-xs font-bold transition-all whitespace-nowrap ${
-                activeTab === "all"
-                  ? "bg-white text-emerald-800 shadow-sm"
-                  : "text-slate-500 hover:text-slate-800"
-              }`}
+              className={`px-4 sm:px-5 py-2.5 rounded-xl text-xs font-bold transition-all whitespace-nowrap ${activeTab === "all"
+                ? "bg-white text-emerald-800 shadow-sm"
+                : "text-slate-500 hover:text-slate-800"
+                }`}
             >
               All Orders {activeTab === "all" && meta.total !== undefined ? `(${meta.total})` : ""}
             </button>
@@ -359,9 +357,8 @@ export default function ModeratorOrdersPage() {
                   return (
                     <div
                       key={order._id}
-                      className={`bg-white rounded-3xl border border-slate-100 p-5 sm:p-6 shadow-sm hover:shadow-md transition-shadow flex flex-col justify-between relative overflow-hidden ${
-                        isUnpaidOnline ? 'ring-1 ring-rose-500/20 bg-rose-50/5' : ''
-                      }`}
+                      className={`bg-white rounded-3xl border border-slate-100 p-5 sm:p-6 shadow-sm hover:shadow-md transition-shadow flex flex-col justify-between relative overflow-hidden ${isUnpaidOnline ? 'ring-1 ring-rose-500/20 bg-rose-50/5' : ''
+                        }`}
                     >
                       <div>
                         {/* Header */}
@@ -410,13 +407,18 @@ export default function ModeratorOrdersPage() {
                             {order.items.map((item: OrderItem) => (
                               <div key={item._id} className="flex justify-between items-center text-xs font-semibold">
                                 <div className="flex items-center gap-2">
-                                  <div className="w-7 h-7 bg-white rounded-lg border border-slate-200/50 overflow-hidden flex items-center justify-center shrink-0">
-                                    {item.groceryItem?.images && item.groceryItem.images[0] ? (
-                                      <img src={item.groceryItem.images[0]} alt={item.groceryItem.name} className="w-full h-full object-cover" />
-                                    ) : (
-                                      <MdLocalMall className="text-[14px] text-slate-400" />
-                                    )}
-                                  </div>
+                                  {item.groceryItem?.images && item.groceryItem.images[0] ? (
+                                    <OptimizedImage
+                                      src={item.groceryItem.images[0]}
+                                      alt={item.groceryItem.name}
+                                      preset="thumbnail"
+                                      className="w-10 h-10 rounded-lg border border-slate-200/50 bg-white shrink-0 object-contain"
+                                    />
+                                  ) : (
+                                    <div className="w-10 h-10 bg-white rounded-lg border border-slate-200/50 flex items-center justify-center shrink-0">
+                                      <MdLocalMall className="text-[18px] text-slate-400" />
+                                    </div>
+                                  )}
                                   <span className="text-slate-800 line-clamp-1">
                                     {item.groceryItem?.name || "Grocery Product"}
                                     {item.groceryItem?.brand && <span className="text-[10px] text-slate-400 font-medium ml-1">({item.groceryItem.brand})</span>}
@@ -446,9 +448,8 @@ export default function ModeratorOrdersPage() {
                                 UNPAID
                               </span>
                             ) : (
-                              <span className={`text-[10px] font-extrabold px-2 py-0.5 rounded ${
-                                order.paymentStatus === 'paid' ? 'text-emerald-700 bg-emerald-50' : 'text-amber-700 bg-amber-50'
-                              }`}>
+                              <span className={`text-[10px] font-extrabold px-2 py-0.5 rounded ${order.paymentStatus === 'paid' ? 'text-emerald-700 bg-emerald-50' : 'text-amber-700 bg-amber-50'
+                                }`}>
                                 {order.paymentStatus === 'paid' ? 'PAID' : 'PENDING'}
                               </span>
                             )}
