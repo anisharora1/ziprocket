@@ -2,7 +2,15 @@
 
 import React, { useState, useEffect } from "react";
 import { apiClient } from "@/services/api";
-import { MdSync, MdAddLocationAlt, MdMap, MdEdit, MdClose, MdSave } from "react-icons/md";
+import { MdSync, MdAddLocationAlt, MdMap, MdEdit, MdClose, MdSave, MdAdd, MdDeleteOutline } from "react-icons/md";
+import {
+  FarDistanceBand,
+  FarBandDraft,
+  bandsToDrafts,
+  validateFarDistanceBands,
+  cleanFarDistanceBands,
+  computeFarFeePreview,
+} from "./farFeePreview";
 
 interface ZoneData {
   _id?: string;
@@ -31,6 +39,8 @@ interface ZoneData {
   surgeMultiplier: number;
   surgeActive: boolean;
   multiVendorFee: number;
+  farDistanceFeeActive: boolean;
+  farDistanceBands: FarDistanceBand[];
 }
 
 const emptyZone: ZoneData = {
@@ -58,7 +68,9 @@ const emptyZone: ZoneData = {
   convenienceFeeActive: false,
   surgeMultiplier: 1.0,
   surgeActive: false,
-  multiVendorFee: 5
+  multiVendorFee: 5,
+  farDistanceFeeActive: false,
+  farDistanceBands: []
 };
 
 export default function AdminZonesPage() {
@@ -67,6 +79,9 @@ export default function AdminZonesPage() {
   const [isModalOpen, setIsModalOpen] = useState(false);
   const [currentZone, setCurrentZone] = useState<ZoneData>(emptyZone);
   const [pincodesInput, setPincodesInput] = useState("");
+  const [farBandsDraft, setFarBandsDraft] = useState<FarBandDraft[]>([]);
+  const [previewDistanceInput, setPreviewDistanceInput] = useState("");
+  const [previewOrderValueInput, setPreviewOrderValueInput] = useState("");
   const [saving, setSaving] = useState(false);
 
   const fetchZones = async () => {
@@ -90,18 +105,34 @@ export default function AdminZonesPage() {
   const handleOpenCreate = () => {
     setCurrentZone(emptyZone);
     setPincodesInput("");
+    setFarBandsDraft([]);
+    setPreviewDistanceInput("");
+    setPreviewOrderValueInput("");
     setIsModalOpen(true);
   };
 
   const handleOpenEdit = (zone: ZoneData) => {
-    setCurrentZone(zone);
+    const normalizedZone: ZoneData = {
+      ...zone,
+      farDistanceFeeActive: Boolean(zone.farDistanceFeeActive),
+      farDistanceBands: Array.isArray(zone.farDistanceBands) ? zone.farDistanceBands : [],
+    };
+    setCurrentZone(normalizedZone);
     setPincodesInput(zone.pincodes.join(", "));
+    setFarBandsDraft(bandsToDrafts(normalizedZone.farDistanceBands));
+    setPreviewDistanceInput("");
+    setPreviewOrderValueInput("");
     setIsModalOpen(true);
   };
 
   const handleToggleActive = async (zone: ZoneData) => {
     try {
-      const updatedZone = { ...zone, isActive: !zone.isActive };
+      const updatedZone: ZoneData = {
+        ...zone,
+        farDistanceFeeActive: Boolean(zone.farDistanceFeeActive),
+        farDistanceBands: Array.isArray(zone.farDistanceBands) ? zone.farDistanceBands : [],
+        isActive: !zone.isActive,
+      };
       const res = await apiClient.put(`/delivery-zones/${zone._id}`, updatedZone);
       if (res.data.success) {
         setZones(prev => prev.map(z => z._id === zone._id ? { ...z, isActive: !zone.isActive } : z));
@@ -127,8 +158,39 @@ export default function AdminZonesPage() {
     }
   };
 
+  const farValidation = validateFarDistanceBands(
+    Boolean(currentZone.farDistanceFeeActive),
+    farBandsDraft,
+    currentZone.radiusKm
+  );
+
+  const handleAddFarBand = () => {
+    if (farBandsDraft.length >= 6) return;
+    const prevTo =
+      farBandsDraft.length > 0 ? farBandsDraft[farBandsDraft.length - 1].toKm.trim() : "";
+    const suggestedFrom = prevTo !== "" ? prevTo : farBandsDraft.length === 0 ? "5" : "";
+    setFarBandsDraft(prev => [
+      ...prev,
+      { fromKm: suggestedFrom, toKm: "", fee: "", label: "" },
+    ]);
+  };
+
+  const handleRemoveFarBand = (index: number) => {
+    setFarBandsDraft(prev => prev.filter((_, i) => i !== index));
+  };
+
+  const handleFarBandChange = (index: number, field: keyof FarBandDraft, value: string) => {
+    setFarBandsDraft(prev =>
+      prev.map((row, i) => (i === index ? { ...row, [field]: value } : row))
+    );
+  };
+
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
+    if (!farValidation.isValid) {
+      alert(farValidation.formError || "Please fix the far-away delivery band errors before saving.");
+      return;
+    }
     setSaving(true);
     
     // Parse pincodes
@@ -140,7 +202,9 @@ export default function AdminZonesPage() {
     const payload = {
       ...currentZone,
       pincodes: pincodesArray,
-      multiVendorFee: typeof currentZone.multiVendorFee === 'number' && !isNaN(currentZone.multiVendorFee) ? currentZone.multiVendorFee : 0
+      multiVendorFee: typeof currentZone.multiVendorFee === 'number' && !isNaN(currentZone.multiVendorFee) ? currentZone.multiVendorFee : 0,
+      farDistanceFeeActive: Boolean(currentZone.farDistanceFeeActive),
+      farDistanceBands: cleanFarDistanceBands(farBandsDraft)
     };
 
     try {
@@ -279,6 +343,22 @@ export default function AdminZonesPage() {
                     <span className="text-slate-450">Multi-Vendor Fee:</span>
                     <span className="text-slate-850 font-bold">₹{zone.multiVendorFee !== undefined ? zone.multiVendorFee : 0}</span>
                   </div>
+                  <div className="flex justify-between gap-2">
+                    <span className="text-slate-450 shrink-0">Far-away charge:</span>
+                    <span className={`font-bold text-right ${zone.farDistanceFeeActive && zone.farDistanceBands?.length ? 'text-[#FF5C00]' : 'text-slate-850'}`}>
+                      {(() => {
+                        const bands = Array.isArray(zone.farDistanceBands) ? zone.farDistanceBands : [];
+                        if (!zone.farDistanceFeeActive || bands.length === 0) return "Off";
+                        const sorted = [...bands].sort((a, b) => a.fromKm - b.fromKm);
+                        const shown = sorted
+                          .slice(0, 2)
+                          .map((b) => `${b.fromKm} to ${b.toKm !== undefined && b.toKm !== null ? b.toKm : zone.radiusKm} km ₹${b.fee}`)
+                          .join(", ");
+                        const extra = sorted.length > 2 ? ` +${sorted.length - 2} more` : "";
+                        return `On: ${shown}${extra}`;
+                      })()}
+                    </span>
+                  </div>
                   <div className="flex justify-between">
                     <span className="text-slate-450">Surge Multiplier:</span>
                     <span className={`font-black ${zone.surgeActive ? 'text-amber-600' : 'text-slate-850'}`}>
@@ -323,7 +403,15 @@ export default function AdminZonesPage() {
             </div>
 
             {/* Modal Body / Scroll Content */}
-            <form onSubmit={handleSubmit} className="flex-1 overflow-y-auto px-6 py-6 space-y-6">
+            <form
+              onSubmit={handleSubmit}
+              onKeyDown={(e) => {
+                if (e.key === "Enter") {
+                  e.preventDefault();
+                }
+              }}
+              className="flex-1 overflow-y-auto px-6 py-6 space-y-6"
+            >
               
               {/* SECTION 1: GEOGRAPHIC */}
               <div className="space-y-4">
@@ -483,6 +571,275 @@ export default function AdminZonesPage() {
                     <p className="text-[10px] text-slate-400 mt-1 ml-1">Charged once when an order has both grocery and restaurant items. Set 0 to disable.</p>
                   </div>
                 </div>
+              </div>
+
+              {/* SECTION 2b: FAR-AWAY DELIVERY CHARGE */}
+              <div className="space-y-4">
+                <div className="flex justify-between items-center border-b border-slate-100 pb-1.5">
+                  <div>
+                    <h4 className="text-xs font-black text-slate-400 uppercase tracking-widest">2b. Far-away delivery charge</h4>
+                    <p className="text-[11px] text-slate-500 mt-0.5">Charge extra for far-away addresses</p>
+                  </div>
+                  <label className="relative inline-flex items-center cursor-pointer" aria-label="Charge extra for far-away addresses">
+                    <input
+                      type="checkbox"
+                      name="farDistanceFeeActive"
+                      checked={Boolean(currentZone.farDistanceFeeActive)}
+                      onChange={handleInputChange}
+                      className="sr-only peer"
+                    />
+                    <div className="w-9 h-5 bg-slate-200 peer-focus:outline-none rounded-full peer peer-checked:after:translate-x-full peer-checked:after:border-white after:content-[''] after:absolute after:top-[2px] after:left-[2px] after:bg-white after:border-slate-300 after:border after:rounded-full after:h-4 after:w-4 after:transition-all peer-checked:bg-[#FF5C00]"></div>
+                  </label>
+                </div>
+
+                {currentZone.farDistanceFeeActive && (
+                  <div className="space-y-3">
+                    <div className="flex items-center justify-between">
+                      <span className="text-[11px] font-bold text-slate-500">
+                        {farBandsDraft.length} of 6 bands
+                      </span>
+                      <button
+                        type="button"
+                        onClick={handleAddFarBand}
+                        disabled={farBandsDraft.length >= 6}
+                        className="flex items-center gap-1 px-3 py-1.5 bg-slate-900 hover:bg-slate-800 disabled:opacity-40 disabled:cursor-not-allowed text-white rounded-xl text-[11px] font-black uppercase tracking-wider transition-all"
+                      >
+                        <MdAdd className="text-[15px]" />
+                        Add band
+                      </button>
+                    </div>
+
+                    {farValidation.formError && (
+                      <p className="text-xs font-semibold text-rose-600 bg-rose-50 border border-rose-200 rounded-xl px-3 py-2">
+                        {farValidation.formError}
+                      </p>
+                    )}
+
+                    {farBandsDraft.length > 0 && (
+                      <div className="space-y-2.5">
+                        {farBandsDraft.map((band, idx) => {
+                          const errs = farValidation.rowErrors[idx] || [];
+                          return (
+                            <div
+                              key={idx}
+                              className={`p-3 rounded-xl border ${
+                                errs.length > 0
+                                  ? "bg-rose-50/50 border-rose-200"
+                                  : "bg-slate-50 border-slate-200/80"
+                              } space-y-2`}
+                            >
+                              <div className="grid grid-cols-2 sm:grid-cols-12 gap-2.5 items-end">
+                                <div className="sm:col-span-3">
+                                  <label
+                                    htmlFor={`far-from-${idx}`}
+                                    className="block text-[10px] font-black text-slate-700 uppercase mb-1"
+                                  >
+                                    From (KM)
+                                  </label>
+                                  <input
+                                    id={`far-from-${idx}`}
+                                    type="number"
+                                    min="0"
+                                    step="0.1"
+                                    value={band.fromKm}
+                                    onChange={(e) => handleFarBandChange(idx, "fromKm", e.target.value)}
+                                    className="w-full px-3 py-2 bg-white border border-slate-200 rounded-lg focus:outline-none focus:ring-2 focus:ring-[#FF5C00]/10 focus:border-[#FF5C00] text-xs font-semibold"
+                                  />
+                                </div>
+                                <div className="sm:col-span-3">
+                                  <label
+                                    htmlFor={`far-to-${idx}`}
+                                    className="block text-[10px] font-black text-slate-700 uppercase mb-1"
+                                  >
+                                    To (KM)
+                                  </label>
+                                  <input
+                                    id={`far-to-${idx}`}
+                                    type="number"
+                                    min="0"
+                                    step="0.1"
+                                    placeholder="Zone radius"
+                                    value={band.toKm}
+                                    onChange={(e) => handleFarBandChange(idx, "toKm", e.target.value)}
+                                    className="w-full px-3 py-2 bg-white border border-slate-200 rounded-lg focus:outline-none focus:ring-2 focus:ring-[#FF5C00]/10 focus:border-[#FF5C00] text-xs font-semibold"
+                                  />
+                                </div>
+                                <div className="sm:col-span-2">
+                                  <label
+                                    htmlFor={`far-fee-${idx}`}
+                                    className="block text-[10px] font-black text-slate-700 uppercase mb-1"
+                                  >
+                                    Fee (₹)
+                                  </label>
+                                  <input
+                                    id={`far-fee-${idx}`}
+                                    type="number"
+                                    min="0"
+                                    step="1"
+                                    value={band.fee}
+                                    onChange={(e) => handleFarBandChange(idx, "fee", e.target.value)}
+                                    className="w-full px-3 py-2 bg-white border border-slate-200 rounded-lg focus:outline-none focus:ring-2 focus:ring-[#FF5C00]/10 focus:border-[#FF5C00] text-xs font-semibold"
+                                  />
+                                </div>
+                                <div className="sm:col-span-3">
+                                  <label
+                                    htmlFor={`far-label-${idx}`}
+                                    className="block text-[10px] font-black text-slate-700 uppercase mb-1"
+                                  >
+                                    Label (optional)
+                                  </label>
+                                  <input
+                                    id={`far-label-${idx}`}
+                                    type="text"
+                                    maxLength={40}
+                                    placeholder="e.g. Far area"
+                                    value={band.label}
+                                    onChange={(e) => handleFarBandChange(idx, "label", e.target.value)}
+                                    className="w-full px-3 py-2 bg-white border border-slate-200 rounded-lg focus:outline-none focus:ring-2 focus:ring-[#FF5C00]/10 focus:border-[#FF5C00] text-xs font-semibold"
+                                  />
+                                </div>
+                                <div className="col-span-2 sm:col-span-1 flex justify-end">
+                                  <button
+                                    type="button"
+                                    onClick={() => handleRemoveFarBand(idx)}
+                                    aria-label={`Remove band ${idx + 1}`}
+                                    className="p-2 text-rose-600 hover:bg-rose-100 rounded-lg transition-colors"
+                                  >
+                                    <MdDeleteOutline className="text-[18px]" />
+                                  </button>
+                                </div>
+                              </div>
+                              {errs.length > 0 && (
+                                <div className="space-y-0.5 pt-1">
+                                  {errs.map((msg, eIdx) => (
+                                    <p key={eIdx} className="text-[11px] font-semibold text-rose-600">
+                                      {msg}
+                                    </p>
+                                  ))}
+                                </div>
+                              )}
+                            </div>
+                          );
+                        })}
+                      </div>
+                    )}
+
+                    <p className="text-[10px] text-slate-500 ml-1">
+                      Charged when the address is farther than &apos;From&apos; and up to &apos;To&apos;. Not waived by free delivery.
+                    </p>
+
+                    {farValidation.isValid && farBandsDraft.length > 0 && (
+                      <div className="p-3.5 bg-slate-50 border border-slate-200/80 rounded-2xl space-y-3">
+                        <div className="flex items-center justify-between">
+                          <span className="text-[11px] font-black text-slate-700 uppercase tracking-wider">
+                            Test a distance
+                          </span>
+                          <span className="text-[10px] text-slate-400 font-medium">
+                            Preview only; the server calculates the real bill
+                          </span>
+                        </div>
+                        <div className="grid grid-cols-2 gap-3">
+                          <div>
+                            <label
+                              htmlFor="far-preview-distance"
+                              className="block text-[10px] font-bold text-slate-600 uppercase mb-1"
+                            >
+                              Distance (KM)
+                            </label>
+                            <input
+                              id="far-preview-distance"
+                              type="number"
+                              min="0"
+                              step="0.1"
+                              placeholder="e.g. 7.1"
+                              value={previewDistanceInput}
+                              onChange={(e) => setPreviewDistanceInput(e.target.value)}
+                              className="w-full px-3 py-2 bg-white border border-slate-200 rounded-lg text-xs font-semibold focus:outline-none focus:border-[#FF5C00]"
+                            />
+                          </div>
+                          <div>
+                            <label
+                              htmlFor="far-preview-order-value"
+                              className="block text-[10px] font-bold text-slate-600 uppercase mb-1"
+                            >
+                              Order value (₹)
+                            </label>
+                            <input
+                              id="far-preview-order-value"
+                              type="number"
+                              min="0"
+                              step="1"
+                              placeholder="e.g. 500"
+                              value={previewOrderValueInput}
+                              onChange={(e) => setPreviewOrderValueInput(e.target.value)}
+                              className="w-full px-3 py-2 bg-white border border-slate-200 rounded-lg text-xs font-semibold focus:outline-none focus:border-[#FF5C00]"
+                            />
+                          </div>
+                        </div>
+
+                        {previewDistanceInput.trim() !== "" &&
+                          Number.isFinite(Number(previewDistanceInput)) &&
+                          Number(previewDistanceInput) >= 0 && (() => {
+                            const dist = Number(previewDistanceInput);
+                            const ordVal =
+                              previewOrderValueInput.trim() !== "" &&
+                              Number.isFinite(Number(previewOrderValueInput))
+                                ? Math.max(0, Number(previewOrderValueInput))
+                                : 0;
+                            const preview = computeFarFeePreview({
+                              baseDeliveryFee: currentZone.baseDeliveryFee,
+                              baseDistanceKm: currentZone.baseDistanceKm,
+                              extraFeePerKm: currentZone.extraFeePerKm,
+                              minDeliveryFee: currentZone.minDeliveryFee,
+                              maxDeliveryFee: currentZone.maxDeliveryFee,
+                              freeDeliveryThreshold: currentZone.freeDeliveryThreshold,
+                              surgeActive: currentZone.surgeActive,
+                              surgeMultiplier: currentZone.surgeMultiplier,
+                              radiusKm: currentZone.radiusKm,
+                              farDistanceFeeActive: Boolean(currentZone.farDistanceFeeActive),
+                              bands: farBandsDraft,
+                              distanceKm: dist,
+                              orderValue: ordVal,
+                            });
+                            return (
+                              <div className="bg-white border border-slate-200 rounded-xl p-3 space-y-1.5 text-xs">
+                                {preview.beyondRadius ? (
+                                  <p className="text-rose-600 font-semibold">
+                                    {preview.roundedDistance} km is outside the zone radius ({currentZone.radiusKm} km) and would be rejected.
+                                  </p>
+                                ) : (
+                                  <>
+                                    <div className="flex justify-between text-slate-600">
+                                      <span>Standard delivery fee:</span>
+                                      <span className="font-bold text-slate-900">
+                                        ₹{preview.standardDeliveryFee}
+                                        {preview.isFreeStandard ? " (free)" : ""}
+                                      </span>
+                                    </div>
+                                    <div className="flex justify-between text-slate-600">
+                                      <span>
+                                        Far-away charge
+                                        {preview.matchedBandLabel ? ` (${preview.matchedBandLabel})` : ""}:
+                                      </span>
+                                      <span className="font-bold text-[#FF5C00]">₹{preview.farAwayFee}</span>
+                                    </div>
+                                    <div className="flex justify-between border-t border-slate-100 pt-1 text-slate-900 font-black">
+                                      <span>Total delivery-related charge:</span>
+                                      <span>₹{preview.totalDeliveryFee}</span>
+                                    </div>
+                                    <p className="text-[11px] text-slate-500 pt-1">
+                                      At {preview.roundedDistance} km with an order of ₹{ordVal}: standard ₹{preview.standardDeliveryFee}
+                                      {preview.isFreeStandard ? " (free)" : ""}, far-away ₹{preview.farAwayFee}, total ₹{preview.totalDeliveryFee}
+                                    </p>
+                                  </>
+                                )}
+                              </div>
+                            );
+                          })()}
+                      </div>
+                    )}
+                  </div>
+                )}
               </div>
 
               {/* SECTION 3: HANDLING CHARGES */}
@@ -688,8 +1045,9 @@ export default function AdminZonesPage() {
                   Cancel
                 </button>
                 <button
+                  type="button"
                   onClick={handleSubmit}
-                  disabled={saving}
+                  disabled={saving || !farValidation.isValid}
                   className="py-3.5 px-6 bg-[#FF5C00] hover:bg-[#e05200] text-white text-xs font-black uppercase tracking-wider rounded-2xl shadow-lg shadow-[#FF5C00]/20 transition-all active:scale-95 disabled:opacity-50 flex items-center gap-1.5"
                 >
                   {saving ? (

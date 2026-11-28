@@ -144,3 +144,154 @@ export const updateGroceryProductSchema = z.object({
     message: "Discounted price must be lower than the price",
     path: ["discountedPrice"]
 });
+
+export interface NormalizedFarDistanceBand {
+    fromKm: number;
+    toKm: number | null;
+    fee: number;
+    label: string;
+}
+
+/**
+ * Validates, rounds fees, and sorts far-distance bands ascending by fromKm.
+ * Used by both zone create/update controllers and unit tests.
+ */
+export function validateAndNormalizeFarDistanceConfig(params: {
+    farDistanceFeeActive?: boolean;
+    farDistanceBands?: any[];
+    radiusKm: number;
+}): { isValid: true; bands: NormalizedFarDistanceBand[] } | { isValid: false; message: string } {
+    const active = Boolean(params.farDistanceFeeActive);
+    const rawBands = params.farDistanceBands ?? [];
+    const radiusKm = Number(params.radiusKm);
+
+    if (!Number.isFinite(radiusKm) || radiusKm <= 0) {
+        return { isValid: false, message: "Zone radiusKm must be a positive number." };
+    }
+
+    if (!Array.isArray(rawBands)) {
+        return { isValid: false, message: "farDistanceBands must be an array." };
+    }
+
+    if (rawBands.length > 6) {
+        return { isValid: false, message: `At most 6 far-distance bands are allowed (received ${rawBands.length}).` };
+    }
+
+    if (active && rawBands.length === 0) {
+        return { isValid: false, message: "At least one far-distance band is required when farDistanceFeeActive is enabled." };
+    }
+
+    if (rawBands.length === 0) {
+        return { isValid: true, bands: [] };
+    }
+
+    const normalized: NormalizedFarDistanceBand[] = [];
+
+    for (let i = 0; i < rawBands.length; i++) {
+        const band = rawBands[i] || {};
+        const bandNum = i + 1;
+
+        const fromKm = Number(band.fromKm);
+        if (band.fromKm === undefined || band.fromKm === null || band.fromKm === "" || !Number.isFinite(fromKm) || fromKm < 0) {
+            return { isValid: false, message: `Band ${bandNum}: fromKm must be a number >= 0.` };
+        }
+
+        if (fromKm >= radiusKm) {
+            return {
+                isValid: false,
+                message: `Band ${bandNum}: fromKm (${fromKm} km) must be less than zone radiusKm (${radiusKm} km).`
+            };
+        }
+
+        const hasToKm = band.toKm !== undefined && band.toKm !== null && band.toKm !== "";
+        let toKm: number | null = null;
+        if (hasToKm) {
+            toKm = Number(band.toKm);
+            if (!Number.isFinite(toKm) || toKm <= fromKm) {
+                return {
+                    isValid: false,
+                    message: `Band ${bandNum}: toKm (${band.toKm}) must be greater than fromKm (${fromKm}).`
+                };
+            }
+            if (toKm > radiusKm) {
+                return {
+                    isValid: false,
+                    message: `Band ${bandNum}: toKm (${toKm} km) cannot exceed zone radiusKm (${radiusKm} km).`
+                };
+            }
+        }
+
+        const rawFee = Number(band.fee);
+        if (band.fee === undefined || band.fee === null || band.fee === "" || !Number.isFinite(rawFee) || rawFee < 0) {
+            return { isValid: false, message: `Band ${bandNum}: fee must be a number >= 0.` };
+        }
+        const fee = Math.round(rawFee);
+
+        const label = band.label !== undefined && band.label !== null ? String(band.label).trim() : "";
+        if (label.length > 40) {
+            return { isValid: false, message: `Band ${bandNum}: label cannot exceed 40 characters.` };
+        }
+
+        normalized.push({ fromKm, toKm, fee, label });
+    }
+
+    // Sort ascending by fromKm server-side before overlap/open-end checks and saving
+    normalized.sort((a, b) => a.fromKm - b.fromKm);
+
+    for (let i = 0; i < normalized.length; i++) {
+        const bandNum = i + 1;
+        const curr = normalized[i];
+
+        if (curr.toKm === null && i < normalized.length - 1) {
+            return {
+                isValid: false,
+                message: `Band ${bandNum}: missing toKm is only allowed on the last band.`
+            };
+        }
+
+        if (i > 0) {
+            const prev = normalized[i - 1];
+            if (prev.toKm !== null && curr.fromKm < prev.toKm) {
+                return {
+                    isValid: false,
+                    message: `Band ${bandNum}: fromKm (${curr.fromKm} km) overlaps with Band ${i} (toKm ${prev.toKm} km); next fromKm must be >= previous toKm.`
+                };
+            }
+        }
+    }
+
+    return { isValid: true, bands: normalized };
+}
+
+export const farDistanceBandSchema = z.object({
+    fromKm: z.number().min(0, "fromKm must be >= 0"),
+    toKm: z.number().nullable().optional(),
+    fee: z.number().min(0, "fee must be >= 0"),
+    label: z.string().max(40, "label cannot exceed 40 characters").optional()
+});
+
+export const createDeliveryZoneSchema = z.object({
+    name: z.string().min(1, "Zone name is required"),
+    isActive: z.boolean().optional(),
+    pincodes: z.array(z.string()).optional(),
+    center: z.object({
+        lat: z.number(),
+        lng: z.number()
+    }),
+    radiusKm: z.number().positive("Radius must be positive"),
+    farDistanceFeeActive: z.boolean().optional().default(false),
+    farDistanceBands: z.array(farDistanceBandSchema).max(6, "At most 6 far-distance bands are allowed").optional().default([])
+}).passthrough();
+
+export const updateDeliveryZoneSchema = z.object({
+    name: z.string().min(1, "Zone name cannot be empty").optional(),
+    isActive: z.boolean().optional(),
+    pincodes: z.array(z.string()).optional(),
+    center: z.object({
+        lat: z.number(),
+        lng: z.number()
+    }).optional(),
+    radiusKm: z.number().positive("Radius must be positive").optional(),
+    farDistanceFeeActive: z.boolean().optional(),
+    farDistanceBands: z.array(farDistanceBandSchema).max(6, "At most 6 far-distance bands are allowed").optional()
+}).passthrough();

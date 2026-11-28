@@ -59,6 +59,7 @@ export interface OrderValidationResult {
     finalTotal?: number;
     verifiedTotal?: number;
     deliveryFee?: number;
+    farAwayFee?: number;
     multiVendorFee?: number;
     applicableZone?: any;
     calculatedDistance?: number;
@@ -419,6 +420,7 @@ export async function validateAndPriceOrder(input: OrderValidationInput): Promis
             finalTotal,
             verifiedTotal: finalTotal,
             deliveryFee: verifiedBill.deliveryFee,
+            farAwayFee: verifiedBill.farAwayFee,
             multiVendorFee: verifiedBill.multiVendorFee,
             applicableZone,
             calculatedDistance,
@@ -632,6 +634,7 @@ export async function validateAndPriceOrder(input: OrderValidationInput): Promis
         finalTotal,
         verifiedTotal: finalTotal,
         deliveryFee: verifiedBill.deliveryFee,
+        farAwayFee: verifiedBill.farAwayFee,
         applicableZone,
         calculatedDistance,
         distanceSource,
@@ -680,6 +683,7 @@ export interface FinalizeOrderInput {
     checkoutGroupId?: string;
     groupRole?: "food" | "grocery";
     multiVendorFee?: number;
+    farAwayFee?: number;
 
     // Mixed order parameters
     isMixed?: boolean;
@@ -707,6 +711,7 @@ export interface FinalizeMixedOrderInput {
     totalAmount: number;
     deliveryCharge: number;
     multiVendorFee: number;
+    farAwayFee?: number;
     paymentMethod: "COD" | "ONLINE";
     paymentStatus?: "pending" | "paid" | "failed";
     orderStatus?: any;
@@ -759,6 +764,7 @@ export async function finalizeMixedOrderPlacement(input: FinalizeMixedOrderInput
         totalAmount,
         deliveryCharge,
         multiVendorFee,
+        farAwayFee = 0,
         paymentMethod,
         paymentStatus = paymentMethod === "ONLINE" ? "paid" : "pending",
         orderStatus = "placed",
@@ -838,6 +844,7 @@ export async function finalizeMixedOrderPlacement(input: FinalizeMixedOrderInput
             totalAmount: foodOrderTotal,
             deliveryCharge,
             multiVendorFee,
+            farAwayFee,
             paymentMethod,
             paymentStatus,
             orderStatus,
@@ -866,6 +873,7 @@ export async function finalizeMixedOrderPlacement(input: FinalizeMixedOrderInput
             totalAmount: groceryOrderTotal,
             deliveryCharge: 0,
             multiVendorFee: 0,
+            farAwayFee: 0,
             paymentMethod,
             paymentStatus,
             orderStatus,
@@ -1003,6 +1011,7 @@ export async function finalizeOrderPlacement(input: FinalizeOrderInput): Promise
             totalAmount: input.totalAmount,
             deliveryCharge: input.deliveryCharge,
             multiVendorFee: input.multiVendorFee || 0,
+            farAwayFee: input.farAwayFee || 0,
             paymentMethod: input.paymentMethod,
             paymentStatus: input.paymentStatus,
             orderStatus: input.orderStatus,
@@ -1037,6 +1046,7 @@ export async function finalizeOrderPlacement(input: FinalizeOrderInput): Promise
         itemTotal,
         totalAmount,
         deliveryCharge,
+        farAwayFee = 0,
         paymentMethod,
         paymentStatus = paymentMethod === "ONLINE" ? "paid" : "pending",
         orderStatus = "placed",
@@ -1097,6 +1107,7 @@ export async function finalizeOrderPlacement(input: FinalizeOrderInput): Promise
             itemTotal,
             totalAmount,
             deliveryCharge,
+            farAwayFee,
             paymentMethod,
             paymentStatus,
             orderStatus,

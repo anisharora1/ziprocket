@@ -8,6 +8,13 @@
  * No database calls. No side effects. Just math.
  */
 
+export interface FarDistanceBand {
+    fromKm: number;
+    toKm?: number | null;
+    fee: number;
+    label?: string;
+}
+
 export interface BillZoneParams {
     baseDeliveryFee: number;
     baseDistanceKm: number;
@@ -15,6 +22,7 @@ export interface BillZoneParams {
     minDeliveryFee: number;
     maxDeliveryFee: number;
     freeDeliveryThreshold: number;
+    radiusKm?: number;
 
     smallOrderThreshold: number;
     smallOrderFee: number;
@@ -33,11 +41,17 @@ export interface BillZoneParams {
     surgeActive: boolean;
 
     multiVendorFee?: number;
+
+    farDistanceFeeActive?: boolean;
+    farDistanceBands?: FarDistanceBand[];
 }
 
 export interface BillDetails {
     itemTotal: number;
     deliveryFee: number;
+    standardDeliveryFee: number;
+    farAwayFee: number;
+    farAwayBandLabel: string;
     smallOrderFee: number;
     surgeCharge: number;
     platformFee: number;
@@ -46,6 +60,44 @@ export interface BillDetails {
     gst: number;
     multiVendorFee: number;
     grandTotal: number;
+}
+
+/**
+ * Computes the far-away distance band surcharge.
+ * Uses roundedDistance = Math.round(distanceKm * 10) / 10.
+ * A band matches when roundedDistance > fromKm AND roundedDistance <= toKm
+ * (missing/null toKm uses zone.radiusKm as the upper limit).
+ * Never waived by freeDeliveryThreshold, never multiplied by surge, no GST.
+ */
+export function computeFarAwayFee(
+    zone: Pick<BillZoneParams, "radiusKm" | "farDistanceFeeActive" | "farDistanceBands">,
+    distanceKm: number
+): { roundedDistance: number; farAwayFee: number; farAwayBandLabel: string } {
+    const roundedDistance = Math.round(distanceKm * 10) / 10;
+    if (!zone.farDistanceFeeActive || !Array.isArray(zone.farDistanceBands) || zone.farDistanceBands.length === 0) {
+        return { roundedDistance, farAwayFee: 0, farAwayBandLabel: "" };
+    }
+
+    for (const band of zone.farDistanceBands) {
+        const effectiveToKm =
+            band.toKm !== null && band.toKm !== undefined
+                ? band.toKm
+                : zone.radiusKm;
+        const withinUpper =
+            effectiveToKm !== undefined && effectiveToKm !== null
+                ? roundedDistance <= effectiveToKm
+                : true;
+
+        if (roundedDistance > band.fromKm && withinUpper) {
+            return {
+                roundedDistance,
+                farAwayFee: Math.round(band.fee),
+                farAwayBandLabel: band.label ? String(band.label) : ""
+            };
+        }
+    }
+
+    return { roundedDistance, farAwayFee: 0, farAwayBandLabel: "" };
 }
 
 /**
@@ -72,12 +124,12 @@ export function computeBillFromZone(
     }
 
     // Clamp within min & max caps
-    let deliveryFee = Math.min(zone.maxDeliveryFee, Math.max(zone.minDeliveryFee, rawDeliveryFee));
-    deliveryFee = Math.ceil(deliveryFee);
+    let standardDeliveryFee = Math.min(zone.maxDeliveryFee, Math.max(zone.minDeliveryFee, rawDeliveryFee));
+    standardDeliveryFee = Math.ceil(standardDeliveryFee);
 
-    // Free delivery threshold
+    // Free delivery threshold (waives standard delivery fee only, NOT farAwayFee)
     if (itemTotal >= zone.freeDeliveryThreshold) {
-        deliveryFee = 0;
+        standardDeliveryFee = 0;
     }
 
     // ── Small Order Handling Fee ────────────────────────────────────────
@@ -86,12 +138,19 @@ export function computeBillFromZone(
         smallOrderFee = zone.smallOrderFee;
     }
 
-    // ── Surge Pricing ──────────────────────────────────────────────────
+    // ── Surge Pricing (applies to standardDeliveryFee only, NOT farAwayFee) ─
     let surgeCharge = 0;
     if (zone.surgeActive && zone.surgeMultiplier > 1.0) {
-        surgeCharge = Math.ceil(deliveryFee * (zone.surgeMultiplier - 1.0));
-        deliveryFee = Math.ceil(deliveryFee * zone.surgeMultiplier);
+        surgeCharge = Math.ceil(standardDeliveryFee * (zone.surgeMultiplier - 1.0));
+        standardDeliveryFee = Math.ceil(standardDeliveryFee * zone.surgeMultiplier);
     }
+
+    // ── Far-Distance Delivery Band Charge ──────────────────────────────
+    const { farAwayFee, farAwayBandLabel } = computeFarAwayFee(zone, distanceKm);
+
+    // deliveryFee is the TOTAL delivery-related charge (standardDeliveryFee + farAwayFee),
+    // so every existing caller, the saved Order.deliveryCharge, and cancellation refund keep working.
+    const deliveryFee = standardDeliveryFee + farAwayFee;
 
     // ── Flat Fees ──────────────────────────────────────────────────────
     const platformFee = zone.platformFeeActive ? zone.platformFee : 0;
@@ -121,6 +180,9 @@ export function computeBillFromZone(
     return {
         itemTotal,
         deliveryFee,
+        standardDeliveryFee,
+        farAwayFee,
+        farAwayBandLabel,
         smallOrderFee,
         surgeCharge,
         platformFee,

@@ -10,13 +10,15 @@ import {
 } from "../controllers/deliveryZoneController";
 import { protect, authorize } from "../middlewares/authMiddleware";
 import { validateObjectId } from "../middlewares/authSecurityMiddleware";
+import { validateRequest } from "../middlewares/validateRequest";
+import { createDeliveryZoneSchema, updateDeliveryZoneSchema } from "../validators/schemas";
 
 const router = express.Router();
 
-router.post("/", protect, authorize("admin"), createDeliveryZone);
+router.post("/", protect, authorize("admin"), validateRequest({ body: createDeliveryZoneSchema }), createDeliveryZone);
 router.get("/", getAllDeliveryZones);
 router.get("/:id", validateObjectId(["id"]), getDeliveryZoneById);
-router.put("/:id", protect, authorize("admin"), validateObjectId(["id"]), updateDeliveryZone);
+router.put("/:id", protect, authorize("admin"), validateObjectId(["id"]), validateRequest({ body: updateDeliveryZoneSchema }), updateDeliveryZone);
 router.delete("/:id", protect, authorize("admin"), validateObjectId(["id"]), deleteDeliveryZone);
 
 // Validation / fee endpoint for checkout

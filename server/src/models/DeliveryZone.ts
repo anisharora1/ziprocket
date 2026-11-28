@@ -1,6 +1,13 @@
 import mongoose, { Schema } from "mongoose";
 import { BaseDocument } from "../types/common";
 
+export interface IFarDistanceBand {
+    fromKm: number;
+    toKm?: number | null;
+    fee: number;
+    label?: string;
+}
+
 export interface IDeliveryZone extends BaseDocument {
     name: string;
     isActive: boolean;
@@ -44,6 +51,10 @@ export interface IDeliveryZone extends BaseDocument {
     // Surge pricing rules
     surgeMultiplier: number;
     surgeActive: boolean;
+
+    // Far-distance delivery bands (not waived by freeDeliveryThreshold, no surge, no GST)
+    farDistanceFeeActive: boolean;
+    farDistanceBands: IFarDistanceBand[];
 }
 
 const deliveryZoneSchema = new Schema<IDeliveryZone>({
@@ -81,7 +92,38 @@ const deliveryZoneSchema = new Schema<IDeliveryZone>({
     surgeMultiplier: { type: Number, required: true, default: 1.0, min: [0.1, "Must be positive"] },
     surgeActive: { type: Boolean, required: true, default: false },
 
-    multiVendorFee: { type: Number, required: true, default: 5, min: [0, "Cannot be negative"] }
+    multiVendorFee: { type: Number, required: true, default: 5, min: [0, "Cannot be negative"] },
+
+    farDistanceFeeActive: { type: Boolean, default: false },
+    farDistanceBands: {
+        type: [
+            {
+                fromKm: { type: Number, required: true, min: [0, "fromKm cannot be negative"] },
+                toKm: {
+                    type: Number,
+                    required: false,
+                    default: null,
+                    validate: {
+                        validator: function (this: any, v: number | null | undefined) {
+                            if (v === null || v === undefined) return true;
+                            if (typeof this?.fromKm === "number") return v > this.fromKm;
+                            return true;
+                        },
+                        message: "toKm must be greater than fromKm"
+                    }
+                },
+                fee: { type: Number, required: true, min: [0, "fee cannot be negative"] },
+                label: { type: String, maxlength: [40, "label cannot exceed 40 characters"], default: "" }
+            }
+        ],
+        default: [],
+        validate: {
+            validator: function (v: any[]) {
+                return !v || v.length <= 6;
+            },
+            message: "At most 6 far-distance bands are allowed"
+        }
+    }
     
 }, { timestamps: true });
 
