@@ -22,3 +22,5 @@ export const CACHE_TTL = {
 };
 
 export const TIMEZONE = "Asia/Kolkata";
+
+export const DEFAULT_COMMISSION_PERCENT = 5;

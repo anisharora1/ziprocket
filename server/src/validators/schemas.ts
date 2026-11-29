@@ -95,6 +95,33 @@ export function validateDiscountedPrice(
     return { isValid: true, value: num };
 }
 
+/**
+ * Validates and normalizes restaurant commission percentage.
+ * - Must be a finite number between 0 and 100 (inclusive).
+ * - Rejects non-numeric strings, booleans, null, arrays, objects, NaN, Infinity.
+ * - Rounds to the nearest 0.5 step.
+ * - 0 is valid and preserved as 0.
+ */
+export function validateCommission(
+    commission: unknown
+): { isValid: true; value: number } | { isValid: false; message: string } {
+    if (typeof commission !== "number" && typeof commission !== "string") {
+        return { isValid: false, message: "Commission must be a finite number between 0 and 100." };
+    }
+
+    if (typeof commission === "string" && commission.trim() === "") {
+        return { isValid: false, message: "Commission must be a finite number between 0 and 100." };
+    }
+
+    const num = typeof commission === "number" ? commission : Number(commission);
+    if (!Number.isFinite(num) || num < 0 || num > 100) {
+        return { isValid: false, message: "Commission must be a finite number between 0 and 100." };
+    }
+
+    const rounded = Math.round(num * 2) / 2;
+    return { isValid: true, value: rounded === 0 ? 0 : rounded };
+}
+
 export const createMenuItemSchema = z.object({
     name: z.string().min(1, "Name is required"),
     price: z.number().nonnegative("Price must be a valid non-negative number"),

@@ -6,7 +6,8 @@ import { uploadToCloudinary, deleteFromCloudinary } from "../services/cloudinary
 import * as restaurantCacheService from "../services/restaurantCacheService";
 import { emitToRooms } from "../services/socketService";
 import { isWithinOperatingHours, isRestaurantAcceptingOrders } from "../utils/restaurantHours";
-import { validateDiscountedPrice } from "../validators/schemas";
+import { validateDiscountedPrice, validateCommission } from "../validators/schemas";
+import { DEFAULT_COMMISSION_PERCENT } from "../constants";
 
 // Helper to safely delete from Cloudinary without crashing the request pipeline
 async function safeDeleteCloudinary(publicId?: string): Promise<void> {
@@ -347,19 +348,62 @@ export const updateRestaurant = async (req: Request, res: Response): Promise<voi
 
 export const updateRestaurantStatus = async (req: Request, res: Response): Promise<void> => {
     try {
-        const { status, isBlocked, commission, availabilityStatus } = req.body;
+        const { status, isBlocked, commission, availabilityStatus, note, commissionNote } = req.body;
 
         const updateFields: any = {};
         if (status !== undefined) updateFields.status = status;
         if (isBlocked !== undefined) updateFields.isBlocked = isBlocked;
-        if (commission !== undefined) updateFields.commission = commission;
         if (availabilityStatus !== undefined) updateFields.availabilityStatus = availabilityStatus;
+
+        const updateQuery: any = { $set: updateFields };
+
+        if (commission !== undefined) {
+            const commissionCheck = validateCommission(commission);
+            if (!commissionCheck.isValid) {
+                res.status(400).json({ success: false, message: commissionCheck.message });
+                return;
+            }
+
+            const existingRestaurant = await Restaurant.findById(req.params.id).select("+commissionHistory");
+            if (!existingRestaurant) {
+                res.status(404).json({ success: false, message: "Restaurant not found" });
+                return;
+            }
+
+            const oldCommission = existingRestaurant.commission ?? DEFAULT_COMMISSION_PERCENT;
+            const newCommission = commissionCheck.value;
+            updateFields.commission = newCommission;
+
+            if (newCommission !== oldCommission) {
+                const rawNote = note ?? commissionNote;
+                const cleanNote = typeof rawNote === "string" && rawNote.trim().length > 0
+                    ? rawNote.trim().slice(0, 500)
+                    : undefined;
+
+                const historyEntry: any = {
+                    from: oldCommission,
+                    to: newCommission,
+                    changedBy: req.user?._id,
+                    changedAt: new Date()
+                };
+                if (cleanNote) {
+                    historyEntry.note = cleanNote;
+                }
+
+                updateQuery.$push = {
+                    commissionHistory: {
+                        $each: [historyEntry],
+                        $slice: -20
+                    }
+                };
+            }
+        }
 
         const restaurant = await Restaurant.findByIdAndUpdate(
             req.params.id,
-            updateFields,
+            updateQuery,
             { new: true, runValidators: true }
-        ).populate("owner", "name email");
+        ).select("+commissionHistory").populate("owner", "name email");
 
         if (!restaurant) {
             res.status(404).json({ success: false, message: "Restaurant not found" });
@@ -375,10 +419,15 @@ export const updateRestaurantStatus = async (req: Request, res: Response): Promi
             isActive: restaurant.isActive,
         });
 
+        const restObj: any = restaurant.toObject();
+        restObj.commissionHistory = Array.isArray(restObj.commissionHistory)
+            ? restObj.commissionHistory.slice(-5)
+            : [];
+
         res.status(200).json({
             success: true,
             message: "Restaurant status updated successfully",
-            restaurant
+            restaurant: restObj
         });
     } catch (error: any) {
         res.status(500).json({ success: false, message: error.message });
@@ -707,11 +756,20 @@ export const deleteMenuItem = async (req: Request, res: Response): Promise<void>
     }
 };
 
-// Get all restaurants for Admin (including full compliance, KYC, and bankDetails)
+// Get all restaurants for Admin (including full compliance, KYC, bankDetails, and last 5 commissionHistory entries)
 export const getAllRestaurantsAdmin = async (req: Request, res: Response): Promise<void> => {
     try {
-        const restaurants = await Restaurant.find({}).sort({ createdAt: -1 }).lean();
-        res.status(200).json({ success: true, count: restaurants.length, restaurants });
+        const restaurants = await Restaurant.find({})
+            .select("+commissionHistory")
+            .sort({ createdAt: -1 })
+            .lean();
+
+        const normalized = restaurants.map((r: any) => ({
+            ...r,
+            commissionHistory: Array.isArray(r.commissionHistory) ? r.commissionHistory.slice(-5) : []
+        }));
+
+        res.status(200).json({ success: true, count: normalized.length, restaurants: normalized });
     } catch (error: any) {
         res.status(500).json({ success: false, message: error.message });
     }

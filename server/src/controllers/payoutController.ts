@@ -6,6 +6,83 @@ import Restaurant from "../models/Restaurant";
 import User from "../models/User";
 import Payout from "../models/Payout";
 import GroceryProduct from "../models/GroceryProduct";
+import { DEFAULT_COMMISSION_PERCENT } from "../constants";
+
+/**
+ * Computes restaurant settlement totals from its delivered food orders.
+ * Uses each order's snapshotted commissionRate, falling back to the restaurant's current
+ * commission and finally DEFAULT_COMMISSION_PERCENT. Rounds the summed commission once.
+ */
+export function calculateRestaurantSettlementTotals(orders: any[], restaurantCommission?: number | null) {
+    let totalItemRevenue = 0;
+    let totalRawCommission = 0;
+    let codCollected = 0;
+    let onlinePayments = 0;
+    const restaurantFallbackRate = restaurantCommission ?? DEFAULT_COMMISSION_PERCENT;
+
+    orders.forEach(o => {
+        const orderItemValue = (o.items || []).reduce((sum: number, item: any) => {
+            return sum + ((item.price || 0) * (item.quantity || 1));
+        }, 0);
+        totalItemRevenue += orderItemValue;
+
+        const orderCommissionRate = o.commissionRate ?? restaurantFallbackRate;
+        totalRawCommission += (orderItemValue * orderCommissionRate) / 100;
+
+        if (o.paymentMethod === "COD") {
+            codCollected += orderItemValue;
+        } else {
+            onlinePayments += orderItemValue;
+        }
+    });
+
+    const platformCommission = Math.round(totalRawCommission);
+    const refundsAndAdjustments = 0; // Populate from real refund/dispute source once available
+    const finalPayoutAmount = totalItemRevenue - platformCommission - refundsAndAdjustments;
+
+    return {
+        totalItemRevenue,
+        platformCommission,
+        refundsAndAdjustments,
+        codCollected,
+        onlinePayments,
+        finalPayoutAmount
+    };
+}
+
+function isLockedPayoutStatus(status?: string): boolean {
+    return status === "paid" || status === "processing";
+}
+
+async function upsertSettlementPayout(
+    filter: Record<string, any>,
+    setFields: Record<string, any>,
+    existingPayout: any,
+    newFinalAmount: number
+) {
+    const updateDoc: Record<string, any> = { ...setFields };
+
+    if (!existingPayout) {
+        updateDoc.$setOnInsert = {
+            status: "pending",
+            auditLogs: [{ status: "pending", updatedBy: "System", notes: "Settlement calculated." }]
+        };
+    } else if (
+        existingPayout.status === "pending" &&
+        Math.abs(newFinalAmount - existingPayout.finalPayoutAmount) > 1
+    ) {
+        updateDoc.$push = {
+            auditLogs: {
+                status: existingPayout.status,
+                updatedBy: "System",
+                updatedAt: new Date(),
+                notes: `Recalculated: ₹${existingPayout.finalPayoutAmount} to ₹${newFinalAmount}`
+            }
+        };
+    }
+
+    return Payout.findOneAndUpdate(filter, updateDoc, { upsert: true, new: true });
+}
 
 // Helper: Calculate 3-day rolling settlement period anchored to fixed epoch
 export function getSettlementPeriod(referenceDate: Date) {
@@ -64,28 +141,14 @@ export async function runSettlementCalculation(targetDate?: Date): Promise<{
         const orders = restaurantOrdersMap.get(restId) || [];
         const totalOrders = orders.length;
 
-        let totalItemRevenue = 0;
-        let codCollected = 0;
-        let onlinePayments = 0;
-
-        // CRITICAL FIX: Sum pure item value (price * quantity), not totalAmount (which includes delivery, platform fee, GST, packaging)
-        orders.forEach(o => {
-            const orderItemValue = (o.items || []).reduce((sum: number, item: any) => {
-                return sum + ((item.price || 0) * (item.quantity || 1));
-            }, 0);
-            totalItemRevenue += orderItemValue;
-
-            if (o.paymentMethod === "COD") {
-                codCollected += orderItemValue;
-            } else {
-                onlinePayments += orderItemValue;
-            }
-        });
-
-        const commissionRate = rest.commission !== undefined ? rest.commission : 10;
-        const platformCommission = Math.round((totalItemRevenue * commissionRate) / 100);
-        const refundsAndAdjustments = 0; // Populate from real refund/dispute source once available
-        const finalPayoutAmount = totalItemRevenue - platformCommission - refundsAndAdjustments;
+        const {
+            totalItemRevenue,
+            platformCommission,
+            refundsAndAdjustments,
+            codCollected,
+            onlinePayments,
+            finalPayoutAmount
+        } = calculateRestaurantSettlementTotals(orders, rest.commission);
 
         const existingPayout = await Payout.findOne({
             recipientType: "restaurant",
@@ -95,23 +158,23 @@ export async function runSettlementCalculation(targetDate?: Date): Promise<{
 
         // Only process and show restaurants with revenue above 0
         if (totalItemRevenue <= 0) {
-            if (existingPayout && existingPayout.status !== "paid") {
+            if (existingPayout && !isLockedPayoutStatus(existingPayout.status)) {
                 await Payout.deleteOne({ _id: existingPayout._id });
             }
             continue;
         }
 
-        if (existingPayout && existingPayout.status === "paid") {
-            // Do NOT touch already-"paid" payouts — skip and warn if amounts differ
+        if (existingPayout && isLockedPayoutStatus(existingPayout.status)) {
+            // Do NOT touch already-"paid" or "processing" payouts — skip and warn if amounts differ
             if (existingPayout.finalPayoutAmount !== finalPayoutAmount) {
-                console.warn(`[Payout Mismatch] Restaurant ${rest._id}, period ${identifier}: recalculated amount (₹${finalPayoutAmount}) differs from already-paid amount (₹${existingPayout.finalPayoutAmount}). Skipped update — investigate manually.`);
+                console.warn(`[Payout Mismatch] Restaurant ${rest._id}, period ${identifier}: recalculated amount (₹${finalPayoutAmount}) differs from ${existingPayout.status} amount (₹${existingPayout.finalPayoutAmount}). Skipped update — investigate manually.`);
             }
             restaurantPayoutsCount++;
             continue;
         }
 
-        // Upsert pending/processing payout document with accurate item total
-        await Payout.findOneAndUpdate(
+        // Upsert pending/failed payout document with accurate item total
+        await upsertSettlementPayout(
             { recipientType: "restaurant", restaurant: rest._id, periodIdentifier: identifier },
             {
                 periodStartDate: periodStart,
@@ -123,13 +186,10 @@ export async function runSettlementCalculation(targetDate?: Date): Promise<{
                 refundsAndAdjustments,
                 codCollected,
                 onlinePayments,
-                finalPayoutAmount,
-                $setOnInsert: {
-                    status: "pending",
-                    auditLogs: [{ status: "pending", updatedBy: "System", notes: "Settlement calculated." }]
-                }
+                finalPayoutAmount
             },
-            { upsert: true, new: true }
+            existingPayout,
+            finalPayoutAmount
         );
         restaurantPayoutsCount++;
     }
@@ -181,21 +241,21 @@ export async function runSettlementCalculation(targetDate?: Date): Promise<{
 
         // Only process and show couriers with revenue/earnings above 0
         if (totalEarnings <= 0) {
-            if (existingPayout && existingPayout.status !== "paid") {
+            if (existingPayout && !isLockedPayoutStatus(existingPayout.status)) {
                 await Payout.deleteOne({ _id: existingPayout._id });
             }
             continue;
         }
 
-        if (existingPayout && existingPayout.status === "paid") {
+        if (existingPayout && isLockedPayoutStatus(existingPayout.status)) {
             if (existingPayout.finalPayoutAmount !== finalPayoutAmount) {
-                console.warn(`[Payout Mismatch] Delivery ${rider._id}, period ${identifier}: recalculated amount (₹${finalPayoutAmount}) differs from already-paid amount (₹${existingPayout.finalPayoutAmount}). Skipped update — investigate manually.`);
+                console.warn(`[Payout Mismatch] Delivery ${rider._id}, period ${identifier}: recalculated amount (₹${finalPayoutAmount}) differs from ${existingPayout.status} amount (₹${existingPayout.finalPayoutAmount}). Skipped update — investigate manually.`);
             }
             riderPayoutsCount++;
             continue;
         }
 
-        await Payout.findOneAndUpdate(
+        await upsertSettlementPayout(
             { recipientType: "delivery", deliveryBoy: rider._id, periodIdentifier: identifier },
             {
                 periodStartDate: periodStart,
@@ -207,13 +267,10 @@ export async function runSettlementCalculation(targetDate?: Date): Promise<{
                 refundsAndAdjustments: 0,
                 codCollected,
                 onlinePayments: 0,
-                finalPayoutAmount,
-                $setOnInsert: {
-                    status: "pending",
-                    auditLogs: [{ status: "pending", updatedBy: "System", notes: "Settlement calculated." }]
-                }
+                finalPayoutAmount
             },
-            { upsert: true, new: true }
+            existingPayout,
+            finalPayoutAmount
         );
         riderPayoutsCount++;
     }
@@ -245,13 +302,13 @@ export async function runSettlementCalculation(targetDate?: Date): Promise<{
     let groceryProcessed = false;
 
     if (totalGrocerySales > 0) {
-        if (existingGroceryPayout && existingGroceryPayout.status === "paid") {
+        if (existingGroceryPayout && isLockedPayoutStatus(existingGroceryPayout.status)) {
             if (existingGroceryPayout.finalPayoutAmount !== finalGroceryPayout) {
-                console.warn(`[Payout Mismatch] Grocery, period ${identifier}: recalculated amount (₹${finalGroceryPayout}) differs from already-paid amount (₹${existingGroceryPayout.finalPayoutAmount}). Skipped update — investigate manually.`);
+                console.warn(`[Payout Mismatch] Grocery, period ${identifier}: recalculated amount (₹${finalGroceryPayout}) differs from ${existingGroceryPayout.status} amount (₹${existingGroceryPayout.finalPayoutAmount}). Skipped update — investigate manually.`);
             }
             groceryProcessed = true;
         } else {
-            await Payout.findOneAndUpdate(
+            await upsertSettlementPayout(
                 { recipientType: "grocery", periodIdentifier: identifier },
                 {
                     periodStartDate: periodStart,
@@ -264,17 +321,14 @@ export async function runSettlementCalculation(targetDate?: Date): Promise<{
                     codCollected: groceryCodCollected,
                     onlinePayments: groceryOnlinePayments,
                     finalPayoutAmount: finalGroceryPayout,
-                    isEstimatedMargin: true,
-                    $setOnInsert: {
-                        status: "pending",
-                        auditLogs: [{ status: "pending", updatedBy: "System", notes: "Settlement calculated." }]
-                    }
+                    isEstimatedMargin: true
                 },
-                { upsert: true, new: true }
+                existingGroceryPayout,
+                finalGroceryPayout
             );
             groceryProcessed = true;
         }
-    } else if (existingGroceryPayout && existingGroceryPayout.status !== "paid") {
+    } else if (existingGroceryPayout && !isLockedPayoutStatus(existingGroceryPayout.status)) {
         await Payout.deleteOne({ _id: existingGroceryPayout._id });
     }
 
