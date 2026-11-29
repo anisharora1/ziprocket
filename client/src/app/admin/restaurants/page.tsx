@@ -1,7 +1,12 @@
 "use client";
 
-import React, { useEffect, useState } from "react";
+import React, { useEffect, useRef, useState } from "react";
 import { apiClient } from "@/services/api";
+import {
+  DEFAULT_COMMISSION_PERCENT,
+  QUICK_COMMISSION_RATES,
+  HIGH_COMMISSION_THRESHOLD
+} from "@/constants/commission";
 import {
   MdRefresh,
   MdStorefront,
@@ -10,7 +15,6 @@ import {
   MdBlock,
   MdSearch,
   MdRestaurant,
-  MdCheck,
   MdClose,
   MdEdit,
   MdStar,
@@ -44,6 +48,14 @@ interface UserOwner {
   email: string;
 }
 
+interface CommissionHistoryEntry {
+  from: number;
+  to: number;
+  changedBy?: { _id?: string; name?: string; email?: string } | string;
+  changedAt: string;
+  note?: string;
+}
+
 interface Restaurant {
   _id: string;
   name: string;
@@ -54,7 +66,8 @@ interface Restaurant {
   isActive: boolean;
   isBlocked: boolean;
   status: "pending" | "approved" | "rejected";
-  commission: number;
+  commission?: number;
+  commissionHistory?: CommissionHistoryEntry[];
   rating: number;
   totalOrders: number;
   cancellationCount: number;
@@ -66,15 +79,35 @@ interface Restaurant {
   createdAt: string;
 }
 
+function formatRelativeDate(dateValue: string): string {
+  const date = new Date(dateValue);
+  if (Number.isNaN(date.getTime())) return "";
+  const diffMs = Date.now() - date.getTime();
+  const diffMins = Math.floor(diffMs / 60000);
+  if (diffMins < 1) return "just now";
+  if (diffMins < 60) return `${diffMins}m ago`;
+  const diffHours = Math.floor(diffMins / 60);
+  if (diffHours < 24) return `${diffHours}h ago`;
+  const diffDays = Math.floor(diffHours / 24);
+  if (diffDays < 30) return `${diffDays}d ago`;
+  return date.toLocaleDateString("en-IN", { day: "numeric", month: "short", year: "numeric" });
+}
+
 export default function RestaurantsAdminPage() {
   const [restaurants, setRestaurants] = useState<Restaurant[]>([]);
   const [loading, setLoading] = useState(true);
   const [searchQuery, setSearchQuery] = useState("");
   const [statusFilter, setStatusFilter] = useState<"all" | "pending" | "approved" | "rejected" | "blocked">("all");
 
-  // Commission editing states
-  const [editingCommissionId, setEditingCommissionId] = useState<string | null>(null);
-  const [tempCommission, setTempCommission] = useState<number>(5);
+  // Commission editing modal states
+  const [editingCommissionRes, setEditingCommissionRes] = useState<Restaurant | null>(null);
+  const [commissionInput, setCommissionInput] = useState<string>(String(DEFAULT_COMMISSION_PERCENT));
+  const [commissionNote, setCommissionNote] = useState<string>("");
+  const [confirmHighRate, setConfirmHighRate] = useState<boolean>(false);
+  const [commissionError, setCommissionError] = useState<string | null>(null);
+  const [savingCommission, setSavingCommission] = useState<boolean>(false);
+  const commissionInputRef = useRef<HTMLInputElement | null>(null);
+  const commissionTriggerRef = useRef<HTMLElement | null>(null);
 
   // Expand row for details
   const [expandedId, setExpandedId] = useState<string | null>(null);
@@ -151,28 +184,91 @@ export default function RestaurantsAdminPage() {
     }
   };
 
-  const handleSaveCommission = async (id: string) => {
-    if (tempCommission < 0 || tempCommission > 100) {
-      alert("Commission percentage must be between 0 and 100");
-      return;
-    }
-    try {
-      const res = await apiClient.patch(`/restaurants/${id}/status`, {
-        commission: tempCommission
-      });
-      if (res.data.success) {
-        setRestaurants(restaurants.map(r => r._id === id ? { ...r, commission: tempCommission } : r));
-        setEditingCommissionId(null);
-      }
-    } catch (err) {
-      console.error("Failed to update commission:", err);
-      alert("Failed to update commission rate.");
+  const closeCommissionModal = () => {
+    setEditingCommissionRes(null);
+    setCommissionError(null);
+    const trigger = commissionTriggerRef.current;
+    commissionTriggerRef.current = null;
+    if (trigger && typeof trigger.focus === "function") {
+      requestAnimationFrame(() => trigger.focus());
     }
   };
 
-  const startEditCommission = (restaurant: Restaurant) => {
-    setEditingCommissionId(restaurant._id);
-    setTempCommission(restaurant.commission || 5);
+  useEffect(() => {
+    if (!editingCommissionRes) return;
+    const timer = requestAnimationFrame(() => {
+      commissionInputRef.current?.focus();
+      commissionInputRef.current?.select();
+    });
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === "Escape" && !savingCommission) {
+        closeCommissionModal();
+      }
+    };
+    window.addEventListener("keydown", onKeyDown);
+    return () => {
+      cancelAnimationFrame(timer);
+      window.removeEventListener("keydown", onKeyDown);
+    };
+  }, [editingCommissionRes, savingCommission]);
+
+  const parsedCommission = commissionInput.trim() === "" ? NaN : Number(commissionInput);
+  const isCommissionValidNumber = Number.isFinite(parsedCommission) && parsedCommission >= 0 && parsedCommission <= 100;
+  const isHighCommission = isCommissionValidNumber && parsedCommission > HIGH_COMMISSION_THRESHOLD;
+
+  const handleSaveCommission = async (e?: React.FormEvent) => {
+    if (e) e.preventDefault();
+    if (!editingCommissionRes) return;
+
+    if (!isCommissionValidNumber) {
+      setCommissionError("Commission percentage must be a number between 0 and 100.");
+      return;
+    }
+
+    if (isHighCommission && !confirmHighRate) {
+      setCommissionError("Please confirm the high commission rate above 20% before saving.");
+      return;
+    }
+
+    try {
+      setSavingCommission(true);
+      setCommissionError(null);
+      const trimmedNote = commissionNote.trim();
+      const res = await apiClient.patch(`/restaurants/${editingCommissionRes._id}/status`, {
+        commission: parsedCommission,
+        ...(trimmedNote ? { note: trimmedNote } : {})
+      });
+      if (res.data.success) {
+        const updated = res.data.restaurant;
+        setRestaurants(prev =>
+          prev.map(r =>
+            r._id === editingCommissionRes._id
+              ? {
+                  ...r,
+                  commission: updated?.commission ?? Math.round(parsedCommission * 2) / 2,
+                  commissionHistory: updated?.commissionHistory ?? r.commissionHistory
+                }
+              : r
+          )
+        );
+        closeCommissionModal();
+      }
+    } catch (err: unknown) {
+      const errObj = err as { response?: { data?: { message?: string } } };
+      setCommissionError(errObj?.response?.data?.message || "Failed to update commission rate.");
+    } finally {
+      setSavingCommission(false);
+    }
+  };
+
+  const startEditCommission = (restaurant: Restaurant, triggerEl?: HTMLElement | null) => {
+    commissionTriggerRef.current = triggerEl || (document.activeElement as HTMLElement | null);
+    const currentRate = restaurant.commission ?? DEFAULT_COMMISSION_PERCENT;
+    setEditingCommissionRes(restaurant);
+    setCommissionInput(String(currentRate));
+    setCommissionNote("");
+    setConfirmHighRate(false);
+    setCommissionError(null);
   };
 
   const getOwnerName = (r: Restaurant) => {
@@ -385,49 +481,39 @@ export default function RestaurantsAdminPage() {
                           </div>
                         </td>
 
-                        {/* Commission Edit */}
+                        {/* Commission */}
                         <td className="py-4 px-6">
-                          {editingCommissionId === res._id ? (
-                            <div className="flex items-center gap-1.5">
-                              <input
-                                type="number"
-                                min={0}
-                                max={100}
-                                value={tempCommission}
-                                onChange={(e) => setTempCommission(Number(e.target.value))}
-                                className="w-16 px-2 py-1 text-xs font-bold border-2 border-slate-800 rounded-lg text-center"
-                                autoFocus
-                              />
-                              <button
-                                onClick={() => handleSaveCommission(res._id)}
-                                className="p-1.5 bg-slate-800 hover:bg-slate-900 text-white rounded-lg flex items-center justify-center"
-                                title="Save"
-                              >
-                                <MdCheck className="text-[14px]" />
-                              </button>
-                              <button
-                                onClick={() => setEditingCommissionId(null)}
-                                className="p-1.5 bg-slate-100 hover:bg-slate-200 text-slate-500 rounded-lg flex items-center justify-center"
-                                title="Cancel"
-                              >
-                                <MdClose className="text-[14px]" />
-                              </button>
-                            </div>
-                          ) : (
-                            <div className="flex items-center gap-1.5 group/comm">
-                              <span className="text-[13px] font-black text-slate-800">{res.commission || 5}%</span>
-                              <button
-                                onClick={() => startEditCommission(res)}
-                                className="opacity-0 group-hover/comm:opacity-100 p-1 hover:bg-slate-100 text-slate-400 hover:text-slate-600 rounded transition-all"
-                                title="Modify Commission Rate"
-                              >
-                                <MdEdit className="text-[14px]" />
-                              </button>
-                            </div>
-                          )}
-                          <p className="text-[9px] font-bold text-slate-400 mt-1 uppercase tracking-wider">
-                            Rate Per Order
-                          </p>
+                          {(() => {
+                            const currentRate = res.commission ?? DEFAULT_COMMISSION_PERCENT;
+                            const latestChange =
+                              res.commissionHistory && res.commissionHistory.length > 0
+                                ? res.commissionHistory[res.commissionHistory.length - 1]
+                                : null;
+                            return (
+                              <>
+                                <div className="flex items-center gap-1.5">
+                                  <span className="text-[13px] font-black text-slate-800">{currentRate}%</span>
+                                  <button
+                                    type="button"
+                                    onClick={(e) => startEditCommission(res, e.currentTarget)}
+                                    className="w-9 h-9 min-w-[36px] min-h-[36px] inline-flex items-center justify-center hover:bg-slate-100 text-slate-500 hover:text-slate-800 rounded-lg transition-colors"
+                                    title={`Edit commission for ${res.name}`}
+                                    aria-label={`Edit commission for ${res.name}`}
+                                  >
+                                    <MdEdit className="text-[16px]" />
+                                  </button>
+                                </div>
+                                <p className="text-[9px] font-bold text-slate-400 mt-0.5 uppercase tracking-wider">
+                                  Of food sales
+                                </p>
+                                {latestChange?.changedAt && (
+                                  <p className="text-[10px] font-semibold text-slate-400 mt-0.5">
+                                    Changed {formatRelativeDate(latestChange.changedAt)}
+                                  </p>
+                                )}
+                              </>
+                            );
+                          })()}
                         </td>
 
                         {/* Status Badges */}
@@ -680,6 +766,231 @@ export default function RestaurantsAdminPage() {
           <a href="#" className="hover:text-slate-800 transition-colors uppercase tracking-wider">Audit Logs</a>
         </div>
       </div>
+
+      {/* Edit Commission Modal */}
+      {editingCommissionRes && (
+        <div
+          className="fixed inset-0 bg-slate-900/50 z-[9999] flex items-center justify-center p-4"
+          role="dialog"
+          aria-modal="true"
+          aria-labelledby="commission-modal-title"
+        >
+          <div className="absolute inset-0" onClick={() => !savingCommission && closeCommissionModal()}></div>
+          <form
+            onSubmit={handleSaveCommission}
+            className="bg-white rounded-2xl shadow-xl w-[90vw] md:w-[480px] overflow-hidden flex flex-col max-h-[90vh] animate-in zoom-in-95 duration-200 relative z-10"
+          >
+            <div className="p-6 border-b border-slate-100 flex justify-between items-center bg-slate-50/50">
+              <div>
+                <h3 id="commission-modal-title" className="text-lg font-bold text-slate-900">
+                  Edit Commission Rate
+                </h3>
+                <p className="text-xs text-slate-500">
+                  {editingCommissionRes.name} &middot; Current:{" "}
+                  <span className="font-bold text-slate-700">
+                    {editingCommissionRes.commission ?? DEFAULT_COMMISSION_PERCENT}%
+                  </span>
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={closeCommissionModal}
+                disabled={savingCommission}
+                aria-label="Close commission modal"
+                className="text-slate-400 hover:text-slate-600 w-9 h-9 flex items-center justify-center rounded-full hover:bg-slate-100 disabled:opacity-50"
+              >
+                <MdClose className="text-xl" />
+              </button>
+            </div>
+
+            <div className="p-6 space-y-4 overflow-y-auto">
+              <div>
+                <label
+                  htmlFor="commission-rate-input"
+                  className="block text-xs font-bold text-slate-500 uppercase tracking-wider mb-1.5"
+                >
+                  Commission Rate (%)
+                </label>
+                <input
+                  id="commission-rate-input"
+                  ref={commissionInputRef}
+                  type="number"
+                  min={0}
+                  max={100}
+                  step={0.5}
+                  value={commissionInput}
+                  onChange={(e) => {
+                    const nextVal = e.target.value;
+                    setCommissionInput(nextVal);
+                    setCommissionError(null);
+                    const nextNum = Number(nextVal);
+                    if (!Number.isFinite(nextNum) || nextNum <= HIGH_COMMISSION_THRESHOLD) {
+                      setConfirmHighRate(false);
+                    }
+                  }}
+                  className="w-full px-3 py-2.5 border-2 border-slate-200 rounded-xl text-base font-bold text-slate-800 focus:outline-none focus:border-slate-800"
+                />
+
+                <div className="flex flex-wrap gap-2 mt-2.5">
+                  {QUICK_COMMISSION_RATES.map((rate) => {
+                    const isSelected = isCommissionValidNumber && parsedCommission === rate;
+                    return (
+                      <button
+                        key={rate}
+                        type="button"
+                        onClick={() => {
+                          setCommissionInput(String(rate));
+                          setCommissionError(null);
+                          if (rate <= HIGH_COMMISSION_THRESHOLD) {
+                            setConfirmHighRate(false);
+                          }
+                        }}
+                        className={`px-3 py-1.5 rounded-lg text-xs font-bold border transition-colors ${
+                          isSelected
+                            ? "bg-slate-900 text-white border-slate-900"
+                            : "bg-slate-50 text-slate-700 border-slate-200 hover:bg-slate-100"
+                        }`}
+                      >
+                        {rate}%
+                      </button>
+                    );
+                  })}
+                </div>
+              </div>
+
+              {isCommissionValidNumber && (
+                <div className="p-3 bg-slate-50 border border-slate-200 rounded-xl text-xs font-medium text-slate-700">
+                  On ₹1,000 of food sales, ZipRocket earns{" "}
+                  <span className="font-bold text-slate-900">
+                    ₹{Number((parsedCommission * 10).toFixed(2))}
+                  </span>{" "}
+                  and the restaurant gets{" "}
+                  <span className="font-bold text-emerald-700">
+                    ₹{Number((1000 - parsedCommission * 10).toFixed(2))}
+                  </span>
+                  .
+                </div>
+              )}
+
+              <div>
+                <div className="flex justify-between items-center mb-1">
+                  <label
+                    htmlFor="commission-note-input"
+                    className="block text-xs font-bold text-slate-500 uppercase tracking-wider"
+                  >
+                    Note (Optional)
+                  </label>
+                  <span className="text-[11px] font-semibold text-slate-400">
+                    {commissionNote.length}/100
+                  </span>
+                </div>
+                <input
+                  id="commission-note-input"
+                  type="text"
+                  maxLength={100}
+                  value={commissionNote}
+                  onChange={(e) => setCommissionNote(e.target.value)}
+                  placeholder="Reason for change (e.g., partner agreement)..."
+                  className="w-full px-3 py-2 border-2 border-slate-200 rounded-xl text-sm font-medium text-slate-800 focus:outline-none focus:border-slate-800"
+                />
+              </div>
+
+              <div className="p-3 bg-amber-50 border border-amber-200 rounded-xl text-xs font-semibold text-amber-800">
+                New rate applies to orders placed from now on. Existing orders keep their old rate.
+              </div>
+
+              {isHighCommission && (
+                <label className="flex items-center gap-2.5 p-3 bg-rose-50 border border-rose-200 rounded-xl cursor-pointer">
+                  <input
+                    type="checkbox"
+                    checked={confirmHighRate}
+                    onChange={(e) => {
+                      setConfirmHighRate(e.target.checked);
+                      setCommissionError(null);
+                    }}
+                    className="w-4 h-4 accent-rose-600 rounded"
+                  />
+                  <span className="text-xs font-bold text-rose-800">
+                    I confirm this high rate
+                  </span>
+                </label>
+              )}
+
+              {commissionError && (
+                <div
+                  role="alert"
+                  className="p-3 bg-rose-50 border border-rose-200 rounded-xl text-xs font-bold text-rose-700"
+                >
+                  {commissionError}
+                </div>
+              )}
+
+              {editingCommissionRes.commissionHistory && editingCommissionRes.commissionHistory.length > 0 && (
+                <div className="pt-2 border-t border-slate-100">
+                  <p className="text-[11px] font-bold text-slate-400 uppercase tracking-wider mb-2">
+                    Recent Changes
+                  </p>
+                  <ul className="space-y-2">
+                    {[...editingCommissionRes.commissionHistory]
+                      .slice(-5)
+                      .reverse()
+                      .map((entry, idx) => {
+                        const changedByLabel =
+                          typeof entry.changedBy === "object" && entry.changedBy?.name
+                            ? entry.changedBy.name
+                            : typeof entry.changedBy === "string" && entry.changedBy
+                              ? entry.changedBy
+                              : "Admin";
+                        return (
+                          <li
+                            key={`${entry.changedAt}-${idx}`}
+                            className="p-2.5 bg-slate-50 rounded-xl border border-slate-100 text-xs"
+                          >
+                            <div className="flex items-center justify-between gap-2">
+                              <span className="font-bold text-slate-800">
+                                {entry.from}% &rarr; {entry.to}%
+                              </span>
+                              <span className="text-[11px] text-slate-400">
+                                {new Date(entry.changedAt).toLocaleString("en-IN", {
+                                  day: "numeric",
+                                  month: "short",
+                                  hour: "2-digit",
+                                  minute: "2-digit"
+                                })}
+                              </span>
+                            </div>
+                            <p className="text-[11px] text-slate-500 mt-0.5">
+                              By {changedByLabel}
+                              {entry.note ? ` — "${entry.note}"` : ""}
+                            </p>
+                          </li>
+                        );
+                      })}
+                  </ul>
+                </div>
+              )}
+            </div>
+
+            <div className="p-4 border-t border-slate-100 bg-slate-50 flex justify-end gap-3">
+              <button
+                type="button"
+                onClick={closeCommissionModal}
+                disabled={savingCommission}
+                className="px-4 py-2 text-sm font-bold text-slate-600 hover:bg-slate-100 rounded-xl transition-colors disabled:opacity-50"
+              >
+                Cancel
+              </button>
+              <button
+                type="submit"
+                disabled={savingCommission || (isHighCommission && !confirmHighRate)}
+                className="px-5 py-2 text-sm font-bold text-white bg-slate-900 hover:bg-slate-800 rounded-xl transition-colors shadow-sm disabled:opacity-50"
+              >
+                {savingCommission ? "Saving..." : "Save"}
+              </button>
+            </div>
+          </form>
+        </div>
+      )}
 
       {/* Edit Location & Coordinates Modal */}
       {editingLocationRes && (

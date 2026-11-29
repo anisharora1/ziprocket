@@ -17,6 +17,13 @@ import { verifyItemPrices } from "./itemVerification";
 import { parseCoordinates } from "./coordinates";
 import { quoteDelivery, quoteMixedDelivery } from "../services/deliveryQuoteService";
 import { sanitizeOrderForRestaurant, sanitizeOrderForGrocery } from "./orderSanitizer";
+import { DEFAULT_COMMISSION_PERCENT } from "../constants";
+
+async function resolveRestaurantCommissionRate(restaurantId: any): Promise<number> {
+    if (!restaurantId) return DEFAULT_COMMISSION_PERCENT;
+    const rest = await Restaurant.findById(restaurantId).select("commission").lean();
+    return rest?.commission ?? DEFAULT_COMMISSION_PERCENT;
+}
 
 export interface OrderValidationInput {
     items: any[];
@@ -831,6 +838,7 @@ export async function finalizeMixedOrderPlacement(input: FinalizeMixedOrderInput
         // Split totalAmount: grocery carries pure item total, food carries remainder including fees
         const groceryOrderTotal = Math.round(groceryItemTotal);
         const foodOrderTotal = Math.max(0, totalAmount - groceryOrderTotal);
+        const foodCommissionRate = await resolveRestaurantCommissionRate(restaurant);
 
         // 2a. Primary Order (Food)
         foodOrder = new Order({
@@ -845,6 +853,7 @@ export async function finalizeMixedOrderPlacement(input: FinalizeMixedOrderInput
             deliveryCharge,
             multiVendorFee,
             farAwayFee,
+            commissionRate: foodCommissionRate,
             paymentMethod,
             paymentStatus,
             orderStatus,
@@ -1098,6 +1107,7 @@ export async function finalizeOrderPlacement(input: FinalizeOrderInput): Promise
         const validatedAddressCoords = parseCoordinates(address?.lat, address?.lng);
         const finalLat = validatedAddressCoords ? validatedAddressCoords.lat : Number(address?.lat);
         const finalLng = validatedAddressCoords ? validatedAddressCoords.lng : Number(address?.lng);
+        const commissionRate = orderType === "food" ? await resolveRestaurantCommissionRate(restaurant) : undefined;
 
         const newOrder = new Order({
             user,
@@ -1108,6 +1118,7 @@ export async function finalizeOrderPlacement(input: FinalizeOrderInput): Promise
             totalAmount,
             deliveryCharge,
             farAwayFee,
+            ...(commissionRate !== undefined ? { commissionRate } : {}),
             paymentMethod,
             paymentStatus,
             orderStatus,

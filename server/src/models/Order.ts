@@ -69,6 +69,7 @@ export interface IOrder extends BaseDocument {
     moderator?: Types.ObjectId;
     couponCode?: string;
     discountAmount?: number;
+    commissionRate?: number;
     razorpayOrderId?: string;
     deliveryOtp?: string;
     rating?: number; // 1-5, set once by the customer after delivery
@@ -165,6 +166,7 @@ const orderSchema = new Schema<IOrder>({
     moderator: { type: Schema.Types.ObjectId, ref: "User", required: false },
     couponCode: { type: String, default: null },
     discountAmount: { type: Number, default: 0 },
+    commissionRate: { type: Number, required: false },
     razorpayOrderId: { type: String, default: null },
     deliveryOtp: { type: String, select: true },
     rating: { type: Number, min: 1, max: 5 }

@@ -1622,7 +1622,9 @@ export default function CheckoutScreen() {
                     style={styles.deliveryTriggerBtn}
                   >
                     <Text style={[styles.billLabel, styles.deliveryDottedLabel]}>
-                      Delivery partner fee
+                      {serverDistanceKm !== null
+                        ? `Delivery partner fee | ${serverDistanceKm} km`
+                        : 'Delivery partner fee'}
                     </Text>
                   </Pressable>
                   {serverDeliveryFee !== null ? (
@@ -1761,9 +1763,8 @@ export default function CheckoutScreen() {
             <View style={styles.farAwayNoteContent}>
               <Text style={styles.farAwayNoteText}>
                 <Text style={styles.farAwayNoteBold}>Long distance delivery charge: </Text>
-                {`Aapka address ${serverDistanceKm ?? 0} km door hai. ${
-                  farAwayFromKm !== null ? `${farAwayFromKm} km se zyada door` : 'Door'
-                } ke orders par ₹${farAwayFee} ka long distance charge lagta hai. Yeh FREE delivery lagne ke baad bhi lagta hai.`}
+                {`Aapka address ${serverDistanceKm ?? 0} km door hai. ${farAwayFromKm !== null ? `${farAwayFromKm} km se zyada door` : 'Door'
+                  } ke orders par ₹${farAwayFee} ka long distance charge lagta hai. Yeh FREE delivery lagne ke baad bhi lagta hai.`}
               </Text>
               {deliveryDiscount > 0 ? (
                 <Text style={styles.farAwayNoteSubText}>
@@ -1788,7 +1789,7 @@ export default function CheckoutScreen() {
         >
           <Pressable
             style={styles.breakdownCard}
-            onPress={() => {}}
+            onPress={() => { }}
           >
             <Text style={styles.breakdownTitle}>Delivery Charge Breakdown</Text>
             <View style={styles.breakdownList}>

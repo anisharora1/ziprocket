@@ -1,10 +1,19 @@
 import mongoose, { Schema, Types } from "mongoose";
 import { BaseDocument } from "../types/common";
 import { normalizeDoc, normalizeUpdatePayload } from "../utils/normalization";
+import { DEFAULT_COMMISSION_PERCENT } from "../constants";
 
 export interface IRestaurantImage {
     url: string;
     publicId: string;
+}
+
+export interface ICommissionHistoryEntry {
+    from: number;
+    to: number;
+    changedBy?: Types.ObjectId;
+    changedAt: Date;
+    note?: string;
 }
 
 export interface IRestaurant extends BaseDocument {
@@ -25,6 +34,7 @@ export interface IRestaurant extends BaseDocument {
     status: "pending" | "approved" | "rejected";
 
     commission: number;
+    commissionHistory?: ICommissionHistoryEntry[];
     rating: number;
     totalOrders: number;
     cancellationCount: number;
@@ -74,7 +84,19 @@ const restaurantSchema = new Schema<IRestaurant>({
         default: "pending"
     },
 
-    commission: { type: Number, default: 5 },
+    commission: { type: Number, default: DEFAULT_COMMISSION_PERCENT, min: 0, max: 100 },
+
+    commissionHistory: {
+        type: [{
+            from: { type: Number, required: true },
+            to: { type: Number, required: true },
+            changedBy: { type: Schema.Types.ObjectId, ref: "User" },
+            changedAt: { type: Date, default: Date.now },
+            note: { type: String, trim: true, maxlength: 500 }
+        }],
+        default: [],
+        select: false
+    },
 
     rating: { type: Number, default: 0 },
 
